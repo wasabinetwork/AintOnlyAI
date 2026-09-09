@@ -8,7 +8,7 @@ export const load: PageLoad = async ({ url, fetch }) => {
   let results: Entity[] = [];
   if (q) {
     const r = await apiGet<{ results: Entity[] }>(
-      `/api/v1/search?q=${encodeURIComponent(q)}`,
+      `/api/v1/browse/search?q=${encodeURIComponent(q)}`,
       fetch,
     );
     results = r.results;
