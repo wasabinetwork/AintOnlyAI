@@ -35,7 +35,7 @@ v1.route("/companies", buildTypeRouter("company"));
 v1.route("/projects", buildTypeRouter("project"));
 v1.route("/technologies", buildTypeRouter("technology"));
 v1.route("/research", buildTypeRouter("research_lab"));
-v1.route("/", browseRouter);
+v1.route("/browse", browseRouter);
 v1.route("/ingestion", ingestionRouter);
 v1.route("/proposals", proposalsRouter);
 v1.route("/agents", agentsRouter);

@@ -28,8 +28,8 @@ export async function materialize(payload: any) {
     if (!e?.name) continue;
     const slug = e.slug ?? slugify(e.name);
     if (idBySlug.has(slug)) continue;
-    let id = `ent_${slug}`;
-    while (usedIds.has(id)) id = `ent_${slug}_${randomUUID().slice(0, 6)}`;
+    let id = slug;
+    while (usedIds.has(id)) id = `${slug}-${randomUUID().slice(0, 6)}`;
     usedIds.add(id);
     idBySlug.set(slug, id);
     await db
@@ -82,7 +82,7 @@ export async function materialize(payload: any) {
   async function ensureEntity(slug: string | undefined): Promise<string | undefined> {
     if (!slug) return undefined;
     if (idBySlug.has(slug)) return idBySlug.get(slug);
-    const id = `ent_${slug}`;
+    const id = slug;
     await db
       .insert(entities)
       .values({
