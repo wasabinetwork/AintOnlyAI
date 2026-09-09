@@ -7,7 +7,8 @@ import "dotenv/config";
 import { entitiesRouter, buildTypeRouter, graphHandler } from "./routes/entities";
 import { browseRouter } from "./routes/browse";
 import { ingestionRouter } from "./routes/ingestion";
-import { proposalsRouter } from "./routes/proposals";
+import { proposalsRouter, agentRunsRouter } from "./routes/proposals";
+import { agentsRouter } from "./routes/agents";
 import { webhooksRouter } from "./routes/webhooks";
 import { mediaRouter } from "./routes/media";
 
@@ -37,6 +38,8 @@ v1.route("/research", buildTypeRouter("research_lab"));
 v1.route("/", browseRouter);
 v1.route("/ingestion", ingestionRouter);
 v1.route("/proposals", proposalsRouter);
+v1.route("/agents", agentsRouter);
+v1.route("/agent-runs", agentRunsRouter);
 v1.route("/webhooks", webhooksRouter);
 v1.route("/media", mediaRouter);
 

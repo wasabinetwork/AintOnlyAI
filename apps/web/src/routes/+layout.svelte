@@ -8,6 +8,7 @@
     <nav style="display:flex; gap:20px; font-size:14px; color:var(--muted);">
       <a href="/search">Explore</a>
       <a href="/company/nvidia">Directory</a>
+      <a href="/admin">Admin</a>
       <a href="http://localhost:8787/api/v1" target="_blank" rel="noreferrer">API</a>
     </nav>
   </div>

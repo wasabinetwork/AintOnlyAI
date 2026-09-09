@@ -2,15 +2,13 @@ import { Hono } from "hono";
 import { eq, and } from "drizzle-orm";
 import { randomUUID } from "crypto";
 import { db } from "../db";
-import { proposals, entities, relationships, claims } from "../db/schema";
+import { proposals, entities, relationships, claims, sources, agentRuns } from "../db/schema";
 import { emitEvent } from "../lib/events";
 import { protect } from "../lib/auth";
-import { serializeEntity } from "../lib/serialize";
-import type { EntityType } from "@aintonlyai/shared";
 
 export const proposalsRouter = new Hono();
 
-function slugify(s: string): string {
+export function slugify(s: string): string {
   return s
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
@@ -18,20 +16,27 @@ function slugify(s: string): string {
     .slice(0, 80);
 }
 
-// Best-effort materialization of a proposal's payload into the canonical DB.
-async function materialize(payload: any) {
+// Materialize a proposal's payload into the canonical DB.
+// Accepts agent-style payloads: entities/relationships/claims referenced by slug,
+// and claims/sources carrying URLs (sources are created on the fly).
+export async function materialize(payload: any) {
   const idBySlug = new Map<string, string>();
-  const ents: any[] = payload?.entities ?? [];
-  for (const e of ents) {
+  const usedIds = new Set<string>();
+
+  // 1. entities
+  for (const e of payload?.entities ?? []) {
     if (!e?.name) continue;
     const slug = e.slug ?? slugify(e.name);
-    const id = e.id ?? slug;
+    if (idBySlug.has(slug)) continue;
+    let id = `ent_${slug}`;
+    while (usedIds.has(id)) id = `ent_${slug}_${randomUUID().slice(0, 6)}`;
+    usedIds.add(id);
     idBySlug.set(slug, id);
     await db
       .insert(entities)
       .values({
         id,
-        type: (e.type ?? "company") as EntityType,
+        type: (e.type ?? "company") as any,
         name: e.name,
         slug,
         aliases: e.aliases ?? [],
@@ -43,7 +48,7 @@ async function materialize(payload: any) {
         categories: e.categories ?? [],
         tags: e.tags ?? [],
         metrics: e.metrics ?? {},
-        confidence: e.confidence ?? "0",
+        confidence: String(e.confidence ?? "0.5"),
         aiAdjacencyScore: e.ai_adjacency_score ?? null,
         ticker: e.ticker ?? null,
       })
@@ -51,10 +56,31 @@ async function materialize(payload: any) {
     await emitEvent("entity.created", id, { name: e.name });
   }
 
-  const rels: any[] = payload?.relationships ?? [];
-  for (const r of rels) {
-    const subjectId = r.subject_id ?? idBySlug.get(r.subject_slug);
-    const objectId = r.object_id ?? idBySlug.get(r.object_slug);
+  // 2. sources
+  const sourceByUrl = new Map<string, string>();
+  for (const s of payload?.sources ?? []) {
+    if (!s?.url) continue;
+    if (sourceByUrl.has(s.url)) continue;
+    const sid = `src_${randomUUID().slice(0, 10)}`;
+    await db
+      .insert(sources)
+      .values({
+        id: sid,
+        type: (s.type ?? "web") as any,
+        title: s.title ?? "",
+        url: s.url,
+        publisher: s.publisher ?? "",
+        reliability: String(s.reliability ?? "0.7"),
+      })
+      .onConflictDoNothing();
+    sourceByUrl.set(s.url, sid);
+    await emitEvent("source.added", null, { url: s.url });
+  }
+
+  // 3. relationships (slug-based)
+  for (const r of payload?.relationships ?? []) {
+    const subjectId = idBySlug.get(r.subject_slug ?? r.subject_id);
+    const objectId = idBySlug.get(r.object_slug ?? r.object_id);
     if (!subjectId || !objectId) continue;
     await db
       .insert(relationships)
@@ -63,36 +89,43 @@ async function materialize(payload: any) {
         subjectId,
         predicate: r.predicate,
         objectId,
-        confidence: r.confidence ?? "0.5",
-        sourceIds: r.source_ids ?? [],
+        confidence: String(r.confidence ?? "0.5"),
+        sourceIds: [],
         validFrom: r.valid_from ?? null,
         validTo: r.valid_to ?? null,
       })
       .onConflictDoNothing();
-    await emitEvent("relationship.created", subjectId, { object_id: objectId, predicate: r.predicate });
+    await emitEvent("relationship.created", subjectId, {
+      object_id: objectId,
+      predicate: r.predicate,
+    });
   }
 
-  const cl: any[] = payload?.claims ?? [];
-  for (const clm of cl) {
-    const subjectId = clm.subject_entity_id ?? idBySlug.get(clm.subject_slug);
+  // 4. claims (slug-based, with source URLs)
+  for (const c of payload?.claims ?? []) {
+    const subjectId = idBySlug.get(c.subject_slug ?? c.subject_id);
     if (!subjectId) continue;
+    const objectId = c.object_slug
+      ? idBySlug.get(c.object_slug) ?? null
+      : c.object_id ?? null;
+    const sourceIds = (c.source_urls ?? c.source_ids ?? [])
+      .map((u: string) => sourceByUrl.get(u) ?? u)
+      .filter(Boolean);
     await db
       .insert(claims)
       .values({
-        id: clm.id ?? `clm_${randomUUID()}`,
+        id: c.id ?? `clm_${randomUUID()}`,
         subjectEntityId: subjectId,
-        predicate: clm.predicate,
-        objectEntityId: clm.object_entity_id ?? (clm.object_slug ? idBySlug.get(clm.object_slug) : null),
-        objectText: clm.object_text ?? null,
-        statement: clm.statement ?? "",
-        confidence: clm.confidence ?? "0.5",
-        verified: clm.verified ?? false,
-        sourceIds: clm.source_ids ?? [],
-        validFrom: clm.valid_from ?? null,
-        validTo: clm.valid_to ?? null,
+        predicate: c.predicate ?? "ENABLES",
+        objectEntityId: objectId,
+        objectText: c.object_text ?? null,
+        statement: c.statement ?? "",
+        confidence: String(c.confidence ?? "0.6"),
+        verified: c.verified ?? false,
+        sourceIds,
       })
       .onConflictDoNothing();
-    await emitEvent("claim.created", subjectId, { statement: clm.statement });
+    await emitEvent("claim.created", subjectId, { statement: c.statement });
   }
 }
 
@@ -134,4 +167,12 @@ proposalsRouter.post("/:id/reject", protect(), async (c) => {
     .set({ status: "rejected", reviewedAt: new Date() })
     .where(and(eq(proposals.id, id)));
   return c.json({ id, status: "rejected" });
+});
+
+// ---- agent run log (read) ----
+export const agentRunsRouter = new Hono();
+
+agentRunsRouter.get("/", async (c) => {
+  const rows = await db.select().from(agentRuns).orderBy(agentRuns.startedAt).limit(100);
+  return c.json({ count: rows.length, results: rows.reverse() });
 });

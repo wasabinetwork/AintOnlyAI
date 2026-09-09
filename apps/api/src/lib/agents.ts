@@ -1,0 +1,181 @@
+import { randomUUID } from "crypto";
+import { eq } from "drizzle-orm";
+import { db } from "../db";
+import { proposals, agentRuns } from "../db/schema";
+import { chatJSON, defaultModel } from "./llm";
+import { webSearch, searchProvider } from "./search";
+
+export function slugify(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80);
+}
+
+const SYSTEM = `You are a meticulous research analyst building a knowledge graph of the companies, infrastructure, research, energy, capital, and systems behind the AI era. You only output valid JSON. Be precise and avoid hallucination; only assert what is supported by the provided sources.`;
+
+interface ResearchPacket {
+  entity: {
+    name: string;
+    type: string;
+    description: string;
+    website?: string;
+    country?: string;
+    founded?: number | null;
+    categories: string[];
+    ticker?: string | null;
+  };
+  relationships: { predicate: string; target_name: string; target_type: string; confidence: number }[];
+  claims: {
+    statement: string;
+    predicate?: string;
+    target_name?: string;
+    confidence: number;
+    source_url: string;
+    source_title: string;
+  }[];
+}
+
+export async function researchEntity(name: string): Promise<{ packet: ResearchPacket; sources: { url: string; title: string; snippet: string }[] }> {
+  const provider = searchProvider();
+  const results = await webSearch(`${name} what they do AI infrastructure business`, 6);
+  const context = results
+    .map((r, i) => `SOURCE ${i + 1} (${r.title} - ${r.url}):\n${r.content.slice(0, 1200)}`)
+    .join("\n\n");
+
+  const prompt = `Research the entity "${name}" for an AI-infrastructure knowledge graph.
+${provider !== "none" ? `Use the sources below (prefer statements you can tie to a SOURCE URL).\n\n${context}` : "Use your knowledge and provide plausible source URLs."}
+
+Return JSON:
+{
+  "entity": { "name","type" (one of: company, research_lab, project, technology, product, university, dataset, paper, github_repository, facility, data_center, energy_project, semiconductor, hardware_component, fund, organization, standard, person), "description", "website", "country", "founded" (number or null), "categories" (array of: compute, semiconductors, memory, networking, optical_infrastructure, data_centers, energy, ai_infrastructure_software, research_labs, open_source), "ticker" (or null) },
+  "relationships": [ { "predicate" (SUPPLIES|USES|DEPENDS_ON|COMPETES_WITH|PARTNERS_WITH|OWNS|OPERATES|DEVELOPS|MANUFACTURES|INVESTS_IN|ACQUIRED|FUNDED_BY|ENABLES|USED_BY), "target_name", "target_type", "confidence" (0-1) } ],
+  "claims": [ { "statement", "predicate" (optional), "target_name" (optional), "confidence" (0-1), "source_url", "source_title" } ]
+}`;
+
+  const packet = await chatJSON<ResearchPacket>({
+    model: defaultModel("research"),
+    messages: [
+      { role: "system", content: SYSTEM },
+      { role: "user", content: prompt },
+    ],
+  });
+  return { packet, sources: results.map((r) => ({ url: r.url, title: r.title, snippet: r.content.slice(0, 300) })) };
+}
+
+export interface ResearchOutcome {
+  proposalId: string;
+  entityName: string;
+  relationships: number;
+  claims: number;
+  agentRunId: string;
+}
+
+export async function runResearch(name: string): Promise<ResearchOutcome> {
+  const runId = randomUUID();
+  await db.insert(agentRuns).values({
+    id: runId,
+    agentId: "research-agent",
+    type: "company_deep_research",
+    status: "running",
+    metrics: { entity: name },
+  });
+
+  try {
+    const { packet, sources } = await researchEntity(name);
+    const e = packet.entity;
+    const mainSlug = slugify(e.name);
+
+    const entities: any[] = [
+      {
+        name: e.name,
+        type: e.type,
+        description: e.description,
+        website: e.website ?? "",
+        country: e.country ?? "",
+        founded: e.founded ?? null,
+        categories: e.categories ?? [],
+        ticker: e.ticker ?? null,
+        slug: mainSlug,
+        confidence: 0.8,
+      },
+    ];
+    const relationships: any[] = [];
+    const claims: any[] = [];
+    const srcList: any[] = [];
+
+    for (const r of packet.relationships ?? []) {
+      const tSlug = slugify(r.target_name);
+      if (!entities.find((x) => x.slug === tSlug)) {
+        entities.push({ name: r.target_name, type: r.target_type || "company", slug: tSlug, confidence: 0.5 });
+      }
+      relationships.push({
+        subject_slug: mainSlug,
+        object_slug: tSlug,
+        predicate: r.predicate,
+        confidence: r.confidence ?? 0.6,
+      });
+    }
+
+    for (const c of packet.claims ?? []) {
+      const srcUrl = c.source_url;
+      const exists = srcList.find((s) => s.url === srcUrl);
+      if (srcUrl && !exists) {
+        srcList.push({ url: srcUrl, title: c.source_title ?? "", type: "web" });
+      }
+      const tSlug = c.target_name ? slugify(c.target_name) : undefined;
+      if (tSlug && !entities.find((x) => x.slug === tSlug)) {
+        entities.push({ name: c.target_name!, type: "company", slug: tSlug, confidence: 0.5 });
+      }
+      claims.push({
+        subject_slug: mainSlug,
+        object_slug: tSlug,
+        predicate: c.predicate ?? "ENABLES",
+        statement: c.statement,
+        confidence: c.confidence ?? 0.6,
+        source_urls: srcUrl ? [srcUrl] : [],
+      });
+    }
+
+    const [row] = await db
+      .insert(proposals)
+      .values({
+        agentId: "research-agent",
+        researchType: "company_deep_research",
+        payload: { entity_hint: name, entities, relationships, claims, sources: srcList },
+        confidence: 0.8,
+        reviewTier: "C",
+      })
+      .returning({ id: proposals.id });
+
+    await db
+      .update(agentRuns)
+      .set({ status: "finished", finishedAt: new Date(), metrics: { proposal_id: row.id, relationships: relationships.length, claims: claims.length } })
+      .where(eq(agentRuns.id, runId));
+
+    return { proposalId: row.id, entityName: e.name, relationships: relationships.length, claims: claims.length, agentRunId: runId };
+  } catch (err) {
+    await db.update(agentRuns).set({ status: "failed", finishedAt: new Date(), metrics: { error: String(err) } }).where(eq(agentRuns.id, runId));
+    throw err;
+  }
+}
+
+export interface CandidateEntity {
+  name: string;
+  type: string;
+  reason: string;
+}
+
+export async function runDiscovery(vertical: string): Promise<CandidateEntity[]> {
+  const prompt = `List 8-12 specific companies, labs, or projects that are part of the "${vertical}" layer of the AI industrial stack but are NOT typically thought of as "AI companies" (e.g. component suppliers, equipment makers, energy/fiber/cooling providers).
+Return JSON: { "candidates": [ { "name", "type" (company|research_lab|project|technology|product|university), "reason" } ] }`;
+  const data = await chatJSON<{ candidates: CandidateEntity[] }>({
+    model: defaultModel("discovery"),
+    messages: [
+      { role: "system", content: SYSTEM },
+      { role: "user", content: prompt },
+    ],
+  });
+  return data.candidates ?? [];
+}
