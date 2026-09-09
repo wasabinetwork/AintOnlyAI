@@ -82,6 +82,16 @@ export async function materialize(payload: any) {
   async function ensureEntity(slug: string | undefined): Promise<string | undefined> {
     if (!slug) return undefined;
     if (idBySlug.has(slug)) return idBySlug.get(slug);
+    // Reuse an entity that already owns this slug (seed import or prior run).
+    const [existing] = await db
+      .select({ id: entities.id })
+      .from(entities)
+      .where(eq(entities.slug, slug))
+      .limit(1);
+    if (existing) {
+      idBySlug.set(slug, existing.id);
+      return existing.id;
+    }
     const id = slug;
     await db
       .insert(entities)
