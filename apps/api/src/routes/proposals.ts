@@ -177,13 +177,16 @@ proposalsRouter.get("/", async (c) => {
 });
 
 proposalsRouter.get("/:id", async (c) => {
-  const [row] = await db.select().from(proposals).where(eq(proposals.id, c.req.param("id"))).limit(1);
+  const id = c.req.param("id");
+  if (!id) return c.json({ error: "missing id" }, 400);
+  const [row] = await db.select().from(proposals).where(eq(proposals.id, id)).limit(1);
   if (!row) return c.json({ error: "not found" }, 404);
   return c.json(row);
 });
 
 proposalsRouter.post("/:id/approve", protect(), async (c) => {
   const id = c.req.param("id");
+  if (!id) return c.json({ error: "missing id" }, 400);
   const [row] = await db.select().from(proposals).where(eq(proposals.id, id)).limit(1);
   if (!row) return c.json({ error: "not found" }, 404);
   if (row.status === "approved" || row.status === "published") {
@@ -199,6 +202,7 @@ proposalsRouter.post("/:id/approve", protect(), async (c) => {
 
 proposalsRouter.post("/:id/reject", protect(), async (c) => {
   const id = c.req.param("id");
+  if (!id) return c.json({ error: "missing id" }, 400);
   await db
     .update(proposals)
     .set({ status: "rejected", reviewedAt: new Date() })

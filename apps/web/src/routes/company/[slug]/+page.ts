@@ -11,7 +11,7 @@ export const load: PageLoad = async ({ params, fetch }) => {
       apiGet<{ results: Claim[] }>(`/api/v1/entities/${params.slug}/claims`, fetch),
     ]);
     return { entity, relationships: rels.results, claims: clms.results };
-  } catch (e) {
+  } catch {
     throw error(404, "Entity not found");
   }
 };

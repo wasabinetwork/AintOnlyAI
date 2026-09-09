@@ -36,7 +36,7 @@ ingestionRouter.post("/research", protect(), zValidator("json", researchSchema),
         findings: body.findings ?? [],
         entity_hint: body.entity_hint,
       },
-      confidence,
+      confidence: String(confidence),
       reviewTier: confidence >= 0.85 ? "A" : confidence >= 0.6 ? "B" : "C",
     })
     .returning({ id: proposals.id });

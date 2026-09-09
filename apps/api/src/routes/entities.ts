@@ -7,7 +7,6 @@ import {
   serializeRelationship,
   serializeClaim,
 } from "../lib/serialize";
-import { emitEvent } from "../lib/events";
 
 function parseList(c: any) {
   const type = c.req.query("type");

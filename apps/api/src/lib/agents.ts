@@ -83,7 +83,7 @@ export async function runResearch(name: string): Promise<ResearchOutcome> {
   });
 
   try {
-    const { packet, sources } = await researchEntity(name);
+    const { packet } = await researchEntity(name);
     const e = packet.entity;
     const mainSlug = slugify(e.name);
 
@@ -144,7 +144,7 @@ export async function runResearch(name: string): Promise<ResearchOutcome> {
         agentId: "research-agent",
         researchType: "company_deep_research",
         payload: { entity_hint: name, entities, relationships, claims, sources: srcList },
-        confidence: 0.8,
+        confidence: "0.8",
         reviewTier: "C",
       })
       .returning({ id: proposals.id });

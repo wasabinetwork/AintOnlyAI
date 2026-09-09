@@ -18,9 +18,10 @@ export const load: PageServerLoad = async () => {
   const [proposals, runs, status] = await Promise.all([
     api<{ results: any[] }>("/api/v1/proposals?status=pending").catch(() => ({ results: [] })),
     api<{ results: any[] }>("/api/v1/agent-runs").catch(() => ({ results: [] })),
-    api<{ search_provider: string; llm_configured: boolean }>("/api/v1/agents/status").catch(() => ({
+    api<{ search_provider: string; llm_configured: boolean; base_url: string }>("/api/v1/agents/status").catch(() => ({
       search_provider: "n/a",
       llm_configured: false,
+      base_url: "",
     })),
   ]);
   const all = await api<{ results: any[] }>("/api/v1/proposals").catch(() => ({ results: [] }));

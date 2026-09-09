@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm lint
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Build
+        run: pnpm build
+
+  deploy:
+    needs: check
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      COOLIFY_BASE: ${{ vars.COOLIFY_BASE }}
+      COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+      APP_UUID: gn691ajagal2yfbzh5taks3j
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build web (inline prod API base)
+        run: |
+          printf 'PUBLIC_API_BASE=https://api.aintonlyai.world\n' > apps/web/.env
+          pnpm --filter @aintonlyai/web build
+      - name: Deploy web -> Cloudflare Pages
+        run: npx wrangler pages deploy apps/web/.svelte-kit/cloudflare --project-name aintonlyai-web --commit-dirty=true
+      - name: Deploy API -> Coolify
+        run: |
+          curl -f -X POST "$COOLIFY_BASE/api/v1/deploy" \
+            -H "Authorization: Bearer $COOLIFY_TOKEN" \
+            -H "content-type: application/json" \
+            -d "{\"uuid\":\"$APP_UUID\",\"force\":true,\"force_build\":true}"
