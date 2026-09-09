@@ -1,0 +1,50 @@
+import { serve } from "@hono/node-server";
+import { Hono } from "hono";
+import { cors } from "hono/cors";
+import { logger } from "hono/logger";
+import "dotenv/config";
+
+import { entitiesRouter, buildTypeRouter, graphHandler } from "./routes/entities";
+import { browseRouter } from "./routes/browse";
+import { ingestionRouter } from "./routes/ingestion";
+import { proposalsRouter } from "./routes/proposals";
+import { webhooksRouter } from "./routes/webhooks";
+import { mediaRouter } from "./routes/media";
+
+const app = new Hono();
+
+app.use("*", logger());
+app.use(
+  "*",
+  cors({
+    origin: "*",
+    allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowHeaders: ["content-type", "x-api-key", "authorization"],
+  }),
+);
+
+app.get("/", (c) => c.json({ name: "AintOnlyAI API", version: "0.1.0", docs: "/api/v1" }));
+app.get("/health", (c) => c.json({ status: "ok" }));
+
+const v1 = new Hono();
+
+v1.route("/entities", entitiesRouter);
+v1.get("/graph/:entityId", graphHandler);
+v1.route("/companies", buildTypeRouter("company"));
+v1.route("/projects", buildTypeRouter("project"));
+v1.route("/technologies", buildTypeRouter("technology"));
+v1.route("/research", buildTypeRouter("research_lab"));
+v1.route("/", browseRouter);
+v1.route("/ingestion", ingestionRouter);
+v1.route("/proposals", proposalsRouter);
+v1.route("/webhooks", webhooksRouter);
+v1.route("/media", mediaRouter);
+
+app.route("/api/v1", v1);
+
+const port = Number(process.env.PORT ?? 8787);
+serve({ fetch: app.fetch, port }, (info) => {
+  console.log(`AintOnlyAI API listening on http://localhost:${info.port}`);
+});
+
+export default app;

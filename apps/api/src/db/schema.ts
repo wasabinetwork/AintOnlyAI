@@ -1,0 +1,177 @@
+import {
+  pgTable,
+  text,
+  integer,
+  numeric,
+  jsonb,
+  timestamp,
+  uuid,
+  boolean,
+  index,
+} from "drizzle-orm/pg-core";
+import {
+  ENTITY_TYPES,
+  PREDICATES,
+  SOURCE_TYPES,
+  EVENT_TYPES,
+  PROPOSAL_STATUSES,
+} from "@aintonlyai/shared";
+
+// NOTE: columns use `text` rather than native Postgres ENUMs. The allowed
+// values are enforced in the application layer via the const unions exported
+// from @aintonlyai/shared, which keeps migrations simple and portable.
+export const ENTITY_TYPE_VALUES = ENTITY_TYPES;
+export const PREDICATE_VALUES = PREDICATES;
+export const SOURCE_TYPE_VALUES = SOURCE_TYPES;
+export const EVENT_TYPE_VALUES = EVENT_TYPES;
+export const PROPOSAL_STATUS_VALUES = PROPOSAL_STATUSES;
+
+export const entities = pgTable(
+  "entities",
+  {
+    id: text("id").primaryKey(),
+    type: text("type").notNull(),
+    name: text("name").notNull(),
+    slug: text("slug").notNull().unique(),
+    aliases: jsonb("aliases").$type<string[]>().notNull().default([]),
+    description: text("description").notNull().default(""),
+    website: text("website").notNull().default(""),
+    country: text("country").notNull().default(""),
+    founded: integer("founded"),
+    status: text("status").notNull().default("active"),
+    categories: jsonb("categories").$type<string[]>().notNull().default([]),
+    tags: jsonb("tags").$type<string[]>().notNull().default([]),
+    metrics: jsonb("metrics").$type<Record<string, unknown>>().notNull().default({}),
+    confidence: numeric("confidence", { precision: 3, scale: 2 }).notNull().default("0"),
+    aiAdjacencyScore: integer("ai_adjacency_score"),
+    ticker: text("ticker"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    lastResearchedAt: timestamp("last_researched_at", { withTimezone: true }),
+    lastVerifiedAt: timestamp("last_verified_at", { withTimezone: true }),
+    nextResearchAt: timestamp("next_research_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("entities_type_idx").on(t.type),
+    index("entities_name_idx").on(t.name),
+  ],
+);
+
+export const sources = pgTable("sources", {
+  id: text("id").primaryKey(),
+  type: text("type").notNull(),
+  title: text("title").notNull().default(""),
+  url: text("url").notNull().default(""),
+  publisher: text("publisher").notNull().default(""),
+  publishedAt: timestamp("published_at", { withTimezone: true }),
+  retrievedAt: timestamp("retrieved_at", { withTimezone: true }).notNull().defaultNow(),
+  contentHash: text("content_hash").notNull().default(""),
+  reliability: numeric("reliability", { precision: 3, scale: 2 }).notNull().default("0"),
+});
+
+export const claims = pgTable(
+  "claims",
+  {
+    id: text("id").primaryKey(),
+    subjectEntityId: text("subject_entity_id").references(() => entities.id),
+    predicate: text("predicate"),
+    objectEntityId: text("object_entity_id").references(() => entities.id),
+    objectText: text("object_text"),
+    statement: text("statement").notNull(),
+    confidence: numeric("confidence", { precision: 3, scale: 2 }).notNull().default("0"),
+    verified: boolean("verified").notNull().default(false),
+    sourceIds: jsonb("source_ids").$type<string[]>().notNull().default([]),
+    validFrom: timestamp("valid_from", { withTimezone: true }),
+    validTo: timestamp("valid_to", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("claims_subject_idx").on(t.subjectEntityId)],
+);
+
+export const relationships = pgTable(
+  "relationships",
+  {
+    id: text("id").primaryKey(),
+    subjectId: text("subject_id").references(() => entities.id),
+    predicate: text("predicate").notNull(),
+    objectId: text("object_id").references(() => entities.id),
+    confidence: numeric("confidence", { precision: 3, scale: 2 }).notNull().default("0"),
+    sourceIds: jsonb("source_ids").$type<string[]>().notNull().default([]),
+    validFrom: timestamp("valid_from", { withTimezone: true }),
+    validTo: timestamp("valid_to", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("rel_subject_idx").on(t.subjectId),
+    index("rel_object_idx").on(t.objectId),
+  ],
+);
+
+export const events = pgTable(
+  "events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    type: text("type").notNull(),
+    entityId: text("entity_id").references(() => entities.id),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("events_type_idx").on(t.type), index("events_entity_idx").on(t.entityId)],
+);
+
+export const changeEvents = pgTable("change_events", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  entityId: text("entity_id").references(() => entities.id),
+  field: text("field").notNull(),
+  oldValue: jsonb("old_value"),
+  newValue: jsonb("new_value"),
+  sourceIds: jsonb("source_ids").$type<string[]>().notNull().default([]),
+  confidence: numeric("confidence", { precision: 3, scale: 2 }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const agentRuns = pgTable("agent_runs", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  agentId: text("agent_id").notNull(),
+  type: text("type").notNull(),
+  status: text("status").notNull().default("running"),
+  metrics: jsonb("metrics").$type<Record<string, unknown>>().notNull().default({}),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+});
+
+export const apiKeys = pgTable("api_keys", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  name: text("name").notNull(),
+  keyHash: text("key_hash").notNull().unique(),
+  permissions: jsonb("permissions").$type<string[]>().notNull().default(["read"]),
+  rateLimit: integer("rate_limit").notNull().default(1000),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const proposals = pgTable("proposals", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  status: text("status").notNull().default("pending"),
+  agentId: text("agent_id"),
+  researchType: text("research_type"),
+  payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
+  confidence: numeric("confidence", { precision: 3, scale: 2 }),
+  reviewTier: text("review_tier").notNull().default("C"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+});
+
+export const webhookSubscriptions = pgTable("webhook_subscriptions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  url: text("url").notNull(),
+  eventTypes: jsonb("event_types").$type<string[]>().notNull().default([]),
+  secret: text("secret").notNull().default(""),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type EntityRow = typeof entities.$inferSelect;
+export type SourceRow = typeof sources.$inferSelect;
+export type ClaimRow = typeof claims.$inferSelect;
+export type RelationshipRow = typeof relationships.$inferSelect;
+export type EventRow = typeof events.$inferSelect;
+export type ProposalRow = typeof proposals.$inferSelect;

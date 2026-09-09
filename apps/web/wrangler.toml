@@ -1,0 +1,6 @@
+name = "aintonlyai-web"
+compatibility_date = "2024-11-01"
+pages_build_output_dir = ".svelte-kit/cloudflare"
+
+[vars]
+PUBLIC_API_BASE = "https://api.aintonlyai.world"

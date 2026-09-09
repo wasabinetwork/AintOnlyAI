@@ -1,0 +1,13 @@
+{
+  "name": "aintonlyai",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm --filter @aintonlyai/api dev & pnpm --filter @aintonlyai/web dev",
+    "build": "pnpm --filter @aintonlyai/api build && pnpm --filter @aintonlyai/web build",
+    "seed": "pnpm --filter @aintonlyai/api seed",
+    "db:push": "pnpm --filter @aintonlyai/api db:push"
+  },
+  "packageManager": "pnpm@10.33.0"
+}

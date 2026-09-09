@@ -1,0 +1,686 @@
+import "dotenv/config";
+import { randomUUID } from "crypto";
+import { db } from "../db";
+import { entities, relationships, claims, sources } from "../db/schema";
+import type { EntityType, Predicate, SourceType } from "@aintonlyai/shared";
+
+interface SeedEntity {
+  slug: string;
+  type: EntityType;
+  name: string;
+  ticker?: string;
+  country?: string;
+  website?: string;
+  description: string;
+  categories: string[];
+  confidence: number;
+  aiAdjacencyScore: number;
+  rel?: { predicate: Predicate; target: string; confidence: number }[];
+  claims?: {
+    statement: string;
+    predicate?: Predicate;
+    object?: string;
+    sourceTitle: string;
+    sourceUrl: string;
+    sourceType: SourceType;
+    confidence: number;
+  }[];
+}
+
+const DATA: SeedEntity[] = [
+  {
+    slug: "nvidia",
+    type: "company",
+    name: "NVIDIA",
+    ticker: "NVDA",
+    country: "United States",
+    website: "https://nvidia.com",
+    description:
+      "Designs GPUs and accelerated computing platforms that power AI training and inference globally.",
+    categories: ["compute", "semiconductors", "networking"],
+    confidence: 0.99,
+    aiAdjacencyScore: 99,
+    rel: [
+      { predicate: "SUPPLIES", target: "openai", confidence: 0.95 },
+      { predicate: "SUPPLIES", target: "microsoft", confidence: 0.95 },
+      { predicate: "DEPENDS_ON", target: "tsmc", confidence: 0.97 },
+      { predicate: "COMPETES_WITH", target: "amd", confidence: 0.9 },
+      { predicate: "MANUFACTURES", target: "h100", confidence: 0.95 },
+    ],
+    claims: [
+      {
+        statement: "NVIDIA GPUs are the dominant compute platform for AI training.",
+        predicate: "ENABLES",
+        sourceTitle: "NVIDIA Data Center GPU Overview",
+        sourceUrl: "https://www.nvidia.com/en-us/data-center/",
+        sourceType: "company_website",
+        confidence: 0.96,
+      },
+    ],
+  },
+  {
+    slug: "amd",
+    type: "company",
+    name: "AMD",
+    ticker: "AMD",
+    country: "United States",
+    website: "https://amd.com",
+    description: "Produces CPUs, GPUs, and accelerators used in AI servers and data centers.",
+    categories: ["compute", "semiconductors"],
+    confidence: 0.95,
+    aiAdjacencyScore: 88,
+    rel: [
+      { predicate: "COMPETES_WITH", target: "nvidia", confidence: 0.9 },
+      { predicate: "DEPENDS_ON", target: "tsmc", confidence: 0.95 },
+    ],
+  },
+  {
+    slug: "intel",
+    type: "company",
+    name: "Intel",
+    ticker: "INTC",
+    country: "United States",
+    website: "https://intel.com",
+    description: "Designs and manufactures CPUs, GPUs, and operates its own fabs.",
+    categories: ["compute", "semiconductors"],
+    confidence: 0.95,
+    aiAdjacencyScore: 80,
+    rel: [
+      { predicate: "COMPETES_WITH", target: "nvidia", confidence: 0.8 },
+      { predicate: "COMPETES_WITH", target: "amd", confidence: 0.85 },
+    ],
+  },
+  {
+    slug: "tsmc",
+    type: "company",
+    name: "TSMC",
+    ticker: "TSM",
+    country: "Taiwan",
+    website: "https://tsmc.com",
+    description: "The world's largest dedicated semiconductor foundry, manufacturing advanced AI chips.",
+    categories: ["semiconductors"],
+    confidence: 0.98,
+    aiAdjacencyScore: 93,
+    rel: [
+      { predicate: "SUPPLIES", target: "nvidia", confidence: 0.97 },
+      { predicate: "SUPPLIES", target: "amd", confidence: 0.95 },
+      { predicate: "DEPENDS_ON", target: "asml", confidence: 0.96 },
+      { predicate: "USES", target: "applied-materials", confidence: 0.9 },
+    ],
+  },
+  {
+    slug: "asml",
+    type: "company",
+    name: "ASML",
+    ticker: "ASML",
+    country: "Netherlands",
+    website: "https://asml.com",
+    description: "Sole supplier of extreme ultraviolet (EUV) lithography systems for advanced chips.",
+    categories: ["semiconductors"],
+    confidence: 0.98,
+    aiAdjacencyScore: 90,
+    rel: [{ predicate: "SUPPLIES", target: "tsmc", confidence: 0.96 }],
+    claims: [
+      {
+        statement: "ASML is the only company producing EUV lithography machines.",
+        sourceTitle: "ASML EUV Technology",
+        sourceUrl: "https://www.asml.com/en/technology/lithography",
+        sourceType: "company_website",
+        confidence: 0.97,
+      },
+    ],
+  },
+  {
+    slug: "applied-materials",
+    type: "company",
+    name: "Applied Materials",
+    ticker: "AMAT",
+    country: "United States",
+    website: "https://appliedmaterials.com",
+    description: "Leading supplier of semiconductor manufacturing equipment including deposition and etch.",
+    categories: ["semiconductors"],
+    confidence: 0.95,
+    aiAdjacencyScore: 82,
+    rel: [{ predicate: "SUPPLIES", target: "tsmc", confidence: 0.9 }],
+  },
+  {
+    slug: "lam-research",
+    type: "company",
+    name: "Lam Research",
+    ticker: "LRCX",
+    country: "United States",
+    website: "https://lamresearch.com",
+    description: "Supplies wafer fabrication equipment, especially etch and deposition systems.",
+    categories: ["semiconductors"],
+    confidence: 0.93,
+    aiAdjacencyScore: 78,
+    rel: [{ predicate: "SUPPLIES", target: "tsmc", confidence: 0.88 }],
+  },
+  {
+    slug: "sk-hynix",
+    type: "company",
+    name: "SK Hynix",
+    ticker: "000660.KS",
+    country: "South Korea",
+    website: "https://skhynix.com",
+    description: "Leading producer of HBM (high-bandwidth memory) used in AI accelerators.",
+    categories: ["memory"],
+    confidence: 0.94,
+    aiAdjacencyScore: 85,
+    rel: [
+      { predicate: "SUPPLIES", target: "nvidia", confidence: 0.92 },
+      { predicate: "COMPETES_WITH", target: "micron", confidence: 0.85 },
+    ],
+    claims: [
+      {
+        statement: "SK Hynix is the primary HBM3E supplier for NVIDIA accelerators.",
+        sourceTitle: "SK Hynix HBM Supply Announcement",
+        sourceUrl: "https://news.skhynix.com",
+        sourceType: "press_release",
+        confidence: 0.9,
+      },
+    ],
+  },
+  {
+    slug: "micron",
+    type: "company",
+    name: "Micron",
+    ticker: "MU",
+    country: "United States",
+    website: "https://micron.com",
+    description: "Manufactures DRAM, NAND, and HBM memory for AI and data-center systems.",
+    categories: ["memory"],
+    confidence: 0.93,
+    aiAdjacencyScore: 80,
+    rel: [{ predicate: "COMPETES_WITH", target: "sk-hynix", confidence: 0.85 }],
+  },
+  {
+    slug: "samsung-electronics",
+    type: "company",
+    name: "Samsung Electronics",
+    ticker: "005930.KS",
+    country: "South Korea",
+    website: "https://samsung.com",
+    description: "Produces memory, logic chips, and operates advanced foundry capacity.",
+    categories: ["semiconductors", "memory"],
+    confidence: 0.94,
+    aiAdjacencyScore: 84,
+    rel: [
+      { predicate: "SUPPLIES", target: "nvidia", confidence: 0.8 },
+      { predicate: "COMPETES_WITH", target: "tsmc", confidence: 0.8 },
+    ],
+  },
+  {
+    slug: "arista",
+    type: "company",
+    name: "Arista Networks",
+    ticker: "ANET",
+    country: "United States",
+    website: "https://arista.com",
+    description: "Builds high-speed Ethernet switching for AI data-center networks.",
+    categories: ["networking"],
+    confidence: 0.92,
+    aiAdjacencyScore: 81,
+    rel: [{ predicate: "SUPPLIES", target: "microsoft", confidence: 0.85 }],
+  },
+  {
+    slug: "cisco",
+    type: "company",
+    name: "Cisco",
+    ticker: "CSCO",
+    country: "United States",
+    website: "https://cisco.com",
+    description: "Networking hardware and silicon for enterprise and data-center infrastructure.",
+    categories: ["networking"],
+    confidence: 0.9,
+    aiAdjacencyScore: 70,
+    rel: [{ predicate: "COMPETES_WITH", target: "arista", confidence: 0.8 }],
+  },
+  {
+    slug: "coherent",
+    type: "company",
+    name: "Coherent",
+    ticker: "COHR",
+    country: "United States",
+    website: "https://coherent.com",
+    description: "Manufactures optical components, lasers, and transceivers for AI clusters.",
+    categories: ["optical_infrastructure", "networking"],
+    confidence: 0.88,
+    aiAdjacencyScore: 76,
+    rel: [{ predicate: "SUPPLIES", target: "nvidia", confidence: 0.75 }],
+  },
+  {
+    slug: "lumentum",
+    type: "company",
+    name: "Lumentum",
+    ticker: "LITE",
+    country: "United States",
+    website: "https://lumentum.com",
+    description: "Produces optical communications components and 3D sensing lasers.",
+    categories: ["optical_infrastructure"],
+    confidence: 0.87,
+    aiAdjacencyScore: 73,
+    rel: [{ predicate: "COMPETES_WITH", target: "coherent", confidence: 0.8 }],
+  },
+  {
+    slug: "applied-optoelectronics",
+    type: "company",
+    name: "Applied Optoelectronics",
+    ticker: "AAOI",
+    country: "United States",
+    website: "https://ao-inc.com",
+    description: "Designs and manufactures optical transceivers for data-center networks.",
+    categories: ["optical_infrastructure"],
+    confidence: 0.8,
+    aiAdjacencyScore: 64,
+    rel: [{ predicate: "COMPETES_WITH", target: "coherent", confidence: 0.7 }],
+  },
+  {
+    slug: "corning",
+    type: "company",
+    name: "Corning",
+    ticker: "GLW",
+    country: "United States",
+    website: "https://corning.com",
+    description: "Produces optical fiber and glass that underpins data-center connectivity.",
+    categories: ["optical_infrastructure"],
+    confidence: 0.9,
+    aiAdjacencyScore: 72,
+    rel: [{ predicate: "SUPPLIES", target: "equinix", confidence: 0.78 }],
+  },
+  {
+    slug: "equinix",
+    type: "company",
+    name: "Equinix",
+    ticker: "EQIX",
+    country: "United States",
+    website: "https://equinix.com",
+    description: "Global data-center colocation and interconnection provider.",
+    categories: ["data_centers"],
+    confidence: 0.93,
+    aiAdjacencyScore: 79,
+    rel: [
+      { predicate: "OPERATES", target: "dc-equinix", confidence: 0.9 },
+      { predicate: "USES", target: "corning", confidence: 0.7 },
+    ],
+  },
+  {
+    slug: "digital-realty",
+    type: "company",
+    name: "Digital Realty",
+    ticker: "DLR",
+    country: "United States",
+    website: "https://digitalrealty.com",
+    description: "Global provider of data-center and colocation facilities.",
+    categories: ["data_centers"],
+    confidence: 0.92,
+    aiAdjacencyScore: 77,
+    rel: [{ predicate: "OPERATES", target: "dc-digitalrealty", confidence: 0.9 }],
+  },
+  {
+    slug: "vertiv",
+    type: "company",
+    name: "Vertiv",
+    ticker: "VRT",
+    country: "United States",
+    website: "https://vertiv.com",
+    description: "Power and cooling infrastructure for data centers.",
+    categories: ["data_centers", "energy"],
+    confidence: 0.9,
+    aiAdjacencyScore: 74,
+    rel: [{ predicate: "SUPPLIES", target: "equinix", confidence: 0.8 }],
+  },
+  {
+    slug: "eaton",
+    type: "company",
+    name: "Eaton",
+    ticker: "ETN",
+    country: "Ireland",
+    website: "https://eaton.com",
+    description: "Power management and electrical distribution equipment for data centers.",
+    categories: ["data_centers", "energy"],
+    confidence: 0.88,
+    aiAdjacencyScore: 71,
+    rel: [{ predicate: "SUPPLIES", target: "digital-realty", confidence: 0.75 }],
+  },
+  {
+    slug: "schneider-electric",
+    type: "company",
+    name: "Schneider Electric",
+    ticker: "SU.PA",
+    country: "France",
+    website: "https://se.com",
+    description: "Energy management and industrial automation for data centers.",
+    categories: ["data_centers", "energy"],
+    confidence: 0.88,
+    aiAdjacencyScore: 70,
+    rel: [{ predicate: "COMPETES_WITH", target: "eaton", confidence: 0.78 }],
+  },
+  {
+    slug: "microsoft",
+    type: "company",
+    name: "Microsoft",
+    ticker: "MSFT",
+    country: "United States",
+    website: "https://microsoft.com",
+    description: "Hyperscaler building AI data centers and Azure AI infrastructure.",
+    categories: ["data_centers", "cloud"],
+    confidence: 0.98,
+    aiAdjacencyScore: 89,
+    rel: [
+      { predicate: "USES", target: "nvidia", confidence: 0.95 },
+      { predicate: "USES", target: "arista", confidence: 0.8 },
+      { predicate: "DEPENDS_ON", target: "constellation-energy", confidence: 0.7 },
+    ],
+  },
+  {
+    slug: "amazon",
+    type: "company",
+    name: "Amazon (AWS)",
+    ticker: "AMZN",
+    country: "United States",
+    website: "https://aws.amazon.com",
+    description: "Hyperscaler providing cloud and GPU compute for AI workloads.",
+    categories: ["data_centers", "cloud"],
+    confidence: 0.97,
+    aiAdjacencyScore: 88,
+    rel: [{ predicate: "USES", target: "nvidia", confidence: 0.95 }],
+  },
+  {
+    slug: "google",
+    type: "company",
+    name: "Google (Alphabet)",
+    ticker: "GOOGL",
+    country: "United States",
+    website: "https://google.com",
+    description: "Hyperscaler developing TPUs and operating large AI infrastructure.",
+    categories: ["data_centers", "cloud", "compute"],
+    confidence: 0.97,
+    aiAdjacencyScore: 90,
+    rel: [
+      { predicate: "MANUFACTURES", target: "tpu", confidence: 0.9 },
+      { predicate: "USES", target: "nvidia", confidence: 0.85 },
+    ],
+  },
+  {
+    slug: "constellation-energy",
+    type: "company",
+    name: "Constellation Energy",
+    ticker: "CEG",
+    country: "United States",
+    website: "https://constellationenergy.com",
+    description: "Largest U.S. nuclear operator, supplying power to data-center operators.",
+    categories: ["energy"],
+    confidence: 0.9,
+    aiAdjacencyScore: 75,
+    rel: [{ predicate: "SUPPLIES", target: "microsoft", confidence: 0.7 }],
+  },
+  {
+    slug: "nextEra",
+    type: "company",
+    name: "NextEra Energy",
+    ticker: "NEE",
+    country: "United States",
+    website: "https://nexteraenergy.com",
+    description: "Largest renewable energy developer, relevant to data-center power.",
+    categories: ["energy"],
+    confidence: 0.88,
+    aiAdjacencyScore: 68,
+  },
+  {
+    slug: "ge-vernova",
+    type: "company",
+    name: "GE Vernova",
+    ticker: "GEV",
+    country: "United States",
+    website: "https://gevernova.com",
+    description: "Power generation and grid equipment for electrification of AI demand.",
+    categories: ["energy"],
+    confidence: 0.86,
+    aiAdjacencyScore: 67,
+  },
+  {
+    slug: "cameco",
+    type: "company",
+    name: "Cameco",
+    ticker: "CCJ",
+    country: "Canada",
+    website: "https://cameco.com",
+    description: "Major uranium supplier supporting nuclear generation for data centers.",
+    categories: ["energy"],
+    confidence: 0.85,
+    aiAdjacencyScore: 63,
+    rel: [{ predicate: "SUPPLIES", target: "constellation-energy", confidence: 0.7 }],
+  },
+  {
+    slug: "vistra",
+    type: "company",
+    name: "Vistra",
+    ticker: "VST",
+    country: "United States",
+    website: "https://vistra.com",
+    description: "Power generator and retailer increasingly tied to data-center load.",
+    categories: ["energy"],
+    confidence: 0.84,
+    aiAdjacencyScore: 62,
+  },
+  {
+    slug: "openai",
+    type: "company",
+    name: "OpenAI",
+    website: "https://openai.com",
+    description: "AI research lab and model developer behind GPT and frontier models.",
+    categories: ["research_labs", "ai_infrastructure_software"],
+    country: "United States",
+    confidence: 0.95,
+    aiAdjacencyScore: 86,
+    rel: [
+      { predicate: "USES", target: "nvidia", confidence: 0.95 },
+      { predicate: "PARTNERS_WITH", target: "microsoft", confidence: 0.9 },
+    ],
+  },
+  {
+    slug: "anthropic",
+    type: "company",
+    name: "Anthropic",
+    website: "https://anthropic.com",
+    description: "AI safety research company developing Claude models.",
+    categories: ["research_labs"],
+    country: "United States",
+    confidence: 0.93,
+    aiAdjacencyScore: 83,
+    rel: [{ predicate: "USES", target: "nvidia", confidence: 0.9 }],
+  },
+  {
+    slug: "deepmind",
+    type: "research_lab",
+    name: "Google DeepMind",
+    website: "https://deepmind.google",
+    description: "AI research lab advancing frontier models and agentic systems.",
+    categories: ["research_labs"],
+    country: "United Kingdom",
+    confidence: 0.92,
+    aiAdjacencyScore: 82,
+    rel: [{ predicate: "DEVELOPS", target: "gemini", confidence: 0.9 }],
+  },
+  {
+    slug: "stanford-hai",
+    type: "research_lab",
+    name: "Stanford HAI",
+    website: "https://hai.stanford.edu",
+    description: "Stanford Institute for Human-Centered AI research.",
+    categories: ["research_labs"],
+    country: "United States",
+    confidence: 0.9,
+    aiAdjacencyScore: 65,
+  },
+  {
+    slug: "huggingface",
+    type: "company",
+    name: "Hugging Face",
+    website: "https://huggingface.co",
+    description: "Open platform for ML models, datasets, and inference infrastructure.",
+    categories: ["ai_infrastructure_software", "open_source"],
+    country: "United States",
+    confidence: 0.92,
+    aiAdjacencyScore: 78,
+  },
+  {
+    slug: "pytorch",
+    type: "github_repository",
+    name: "PyTorch",
+    website: "https://pytorch.org",
+    description: "Open-source deep learning framework underpinning most AI research.",
+    categories: ["ai_infrastructure_software", "open_source"],
+    confidence: 0.95,
+    aiAdjacencyScore: 80,
+  },
+  {
+    slug: "vllm",
+    type: "github_repository",
+    name: "vLLM",
+    website: "https://github.com/vllm-project/vllm",
+    description: "High-throughput open-source inference and serving engine for LLMs.",
+    categories: ["ai_infrastructure_software", "open_source"],
+    confidence: 0.88,
+    aiAdjacencyScore: 72,
+  },
+  {
+    slug: "ray",
+    type: "github_repository",
+    name: "Ray (Anyscale)",
+    website: "https://ray.io",
+    description: "Distributed compute framework for scaling AI and ML workloads.",
+    categories: ["ai_infrastructure_software", "open_source"],
+    confidence: 0.85,
+    aiAdjacencyScore: 69,
+  },
+  {
+    slug: "h100",
+    type: "product",
+    name: "NVIDIA H100", description: "Data-center GPU accelerator for AI training and inference.",     categories: ["compute"], country: "United States", confidence: 0.95, aiAdjacencyScore: 91,
+  },
+  {
+    slug: "tpu",
+    type: "product",
+    name: "Google TPU", description: "Tensor Processing Unit for AI training and inference at Google scale.", categories: ["compute"], country: "United States", confidence: 0.92, aiAdjacencyScore: 87,
+  },
+  {
+    slug: "gemini",
+    type: "product",
+    name: "Gemini", description: "Multimodal frontier model family developed by Google DeepMind.", categories: ["ai_infrastructure_software"], country: "United States", confidence: 0.9, aiAdjacencyScore: 84,
+  },
+  {
+    slug: "dc-equinix",
+    type: "data_center",
+    name: "Equinix IBX Campuses", description: "Global interconnection data-center campuses.", categories: ["data_centers"], country: "Global", confidence: 0.9, aiAdjacencyScore: 76,
+  },
+  {
+    slug: "dc-digitalrealty",
+    type: "data_center",
+    name: "Digital Realty Campuses", description: "Global data-center and colocation campuses.", categories: ["data_centers"], country: "Global", confidence: 0.9, aiAdjacencyScore: 75,
+  }
+];
+
+async function main() {
+  console.log(`Seeding ${DATA.length} entities...`);
+  const sourceIdByUrl = new Map<string, string>();
+  const ids = new Set<string>();
+
+  // Pass 1: entities
+  for (const e of DATA) {
+    const id = e.slug;
+    ids.add(id);
+    await db
+      .insert(entities)
+      .values({
+        id,
+        type: e.type,
+        name: e.name,
+        slug: e.slug,
+        description: e.description,
+        website: e.website ?? "",
+        country: e.country ?? "",
+        status: "active",
+        categories: e.categories,
+        tags: [],
+        metrics: {},
+        confidence: String(e.confidence),
+        aiAdjacencyScore: e.aiAdjacencyScore,
+        ticker: e.ticker ?? null,
+      })
+      .onConflictDoNothing();
+  }
+
+  // Pass 2: relationships (only when both endpoints exist)
+  for (const e of DATA) {
+    const id = e.slug;
+    for (const r of e.rel ?? []) {
+      const targetId = r.target;
+      if (!ids.has(targetId)) {
+        console.warn(`skip rel ${id} -> ${targetId} (target missing)`);
+        continue;
+      }
+      await db
+        .insert(relationships)
+        .values({
+          id: `rel_${e.slug}_${r.target}`,
+          subjectId: id,
+          predicate: r.predicate,
+          objectId: targetId,
+          confidence: String(r.confidence),
+          sourceIds: [],
+        })
+        .onConflictDoNothing();
+    }
+  }
+
+  // Pass 3: claims + sources
+  for (const e of DATA) {
+    const id = e.slug;
+    for (const cl of e.claims ?? []) {
+      let sourceId = sourceIdByUrl.get(cl.sourceUrl);
+      if (!sourceId) {
+        sourceId = `src_${randomUUID().slice(0, 8)}`;
+        await db
+          .insert(sources)
+          .values({
+            id: sourceId,
+            type: cl.sourceType,
+            title: cl.sourceTitle,
+            url: cl.sourceUrl,
+            publisher: "",
+            reliability: String(cl.confidence),
+          })
+          .onConflictDoNothing();
+        sourceIdByUrl.set(cl.sourceUrl, sourceId);
+      }
+      const objectId = cl.object ? cl.object : null;
+      if (objectId && !ids.has(objectId)) continue;
+      await db
+        .insert(claims)
+        .values({
+          id: `clm_${e.slug}_${randomUUID().slice(0, 6)}`,
+          subjectEntityId: id,
+          predicate: cl.predicate ?? "ENABLES",
+          objectEntityId: objectId,
+          objectText: null,
+          statement: cl.statement,
+          confidence: String(cl.confidence),
+          verified: true,
+          sourceIds: [sourceId],
+        })
+        .onConflictDoNothing();
+    }
+  }
+
+  const res: any = await db.execute(`SELECT COUNT(*)::int AS count FROM entities`);
+  const count = res?.rows?.[0]?.count ?? res?.[0]?.count ?? "n/a";
+  console.log(`Seeding complete. Total entities: ${count}`);
+  process.exit(0);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

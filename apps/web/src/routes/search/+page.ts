@@ -1,0 +1,23 @@
+import type { PageLoad } from "./$types";
+import { apiGet } from "$lib/api";
+import type { Entity } from "@aintonlyai/shared";
+
+export const load: PageLoad = async ({ url, fetch }) => {
+  const q = url.searchParams.get("q") ?? "";
+  const category = url.searchParams.get("category") ?? "";
+  let results: Entity[] = [];
+  if (q) {
+    const r = await apiGet<{ results: Entity[] }>(
+      `/api/v1/search?q=${encodeURIComponent(q)}`,
+      fetch,
+    );
+    results = r.results;
+  } else if (category) {
+    const r = await apiGet<{ results: Entity[] }>(
+      `/api/v1/entities?category=${encodeURIComponent(category)}`,
+      fetch,
+    );
+    results = r.results;
+  }
+  return { q, category, results };
+};

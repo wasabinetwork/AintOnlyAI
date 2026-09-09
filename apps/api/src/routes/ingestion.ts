@@ -1,0 +1,50 @@
+import { Hono } from "hono";
+import { zValidator } from "@hono/zod-validator";
+import { z } from "zod";
+import { db } from "../db";
+import { proposals } from "../db/schema";
+import { emitEvent } from "../lib/events";
+import { protect } from "../lib/auth";
+
+export const ingestionRouter = new Hono();
+
+// PRD §13 / §14: agents POST research (stubbed). This stores a proposal for
+// later human/automated review rather than mutating the canonical DB directly.
+const researchSchema = z.object({
+  agent_id: z.string().optional(),
+  entity_hint: z.string().optional(),
+  research_type: z.string().optional(),
+  sources: z.array(z.any()).optional(),
+  findings: z.array(z.any()).optional(),
+  claims: z.array(z.any()).optional(),
+  relationships: z.array(z.any()).optional(),
+});
+
+ingestionRouter.post("/research", protect(), zValidator("json", researchSchema), async (c) => {
+  const body = c.req.valid("json");
+  const confidence = (body.findings?.length ?? 0) > 0 ? 0.7 : 0.5;
+  const [row] = await db
+    .insert(proposals)
+    .values({
+      agentId: body.agent_id ?? null,
+      researchType: body.research_type ?? null,
+      payload: {
+        entities: [],
+        relationships: body.relationships ?? [],
+        claims: body.claims ?? [],
+        sources: body.sources ?? [],
+        findings: body.findings ?? [],
+        entity_hint: body.entity_hint,
+      },
+      confidence,
+      reviewTier: confidence >= 0.85 ? "A" : confidence >= 0.6 ? "B" : "C",
+    })
+    .returning({ id: proposals.id });
+
+  await emitEvent("research.completed", null, {
+    proposal_id: row.id,
+    agent_id: body.agent_id,
+  });
+
+  return c.json({ proposal_id: row.id, status: "pending", review_tier: confidence >= 0.85 ? "A" : confidence >= 0.6 ? "B" : "C" }, 202);
+});

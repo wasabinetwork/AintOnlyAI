@@ -1,0 +1,50 @@
+<script lang="ts">
+  import type { PageData } from "./$types";
+
+  export let data: PageData;
+
+  let query = data.q;
+
+  function submitSearch(e: Event) {
+    e.preventDefault();
+    if (query.trim()) {
+      window.location.href = `/search?q=${encodeURIComponent(query.trim())}`;
+    }
+  }
+</script>
+
+<section class="section">
+  <div class="container">
+    <form class="search-bar" on:submit={submitSearch} style="max-width:100%;">
+      <input type="text" placeholder="Search the directory..." bind:value={query} />
+      <button type="submit">Search</button>
+    </form>
+
+    <h2 style="margin-top:28px;">
+      {data.q ? `Results for "${data.q}"` : data.category ? `Category: ${data.category.replace(/_/g, " ")}` : "Explore"}
+    </h2>
+    <p class="sub">{data.results.length} entities</p>
+
+    <div class="entity-list">
+      {#each data.results as e}
+        <a class="entity-row" href={`/company/${e.slug}`}>
+          <div>
+            <div>{e.name}{e.ticker ? ` (${e.ticker})` : ""}</div>
+            <div class="meta">{e.type.replace(/_/g, " ")} · {e.country}</div>
+          </div>
+          {#if e.ai_adjacency_score}
+            <div class="score">{e.ai_adjacency_score}</div>
+          {/if}
+        </a>
+      {:else}
+        <p style="color:var(--muted);">No results yet. Try another query.</p>
+      {/each}
+    </div>
+
+    <p style="margin-top:24px; color:var(--muted); font-size:13px;">
+      Machine-readable:
+      <a style="color:var(--accent);" href={`/search?q=${encodeURIComponent(data.q)}`}>.json</a>
+      available per entity.
+    </p>
+  </div>
+</section>
