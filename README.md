@@ -1,3 +1,52 @@
 # AintOnlyAI
 
-The AI Era Directory is a continuously evolving research platform documenting the companies, projects, research laboratories, technologies, infrastructure, institutions, resources, and people that make modern artificial intelligence possible.
+**The AI Era Directory** — a continuously evolving, agent-native research platform that
+documents the companies, projects, research labs, technologies, infrastructure,
+institutions, and people that make modern artificial intelligence possible.
+
+AintOnlyAI treats the AI stack as a **knowledge graph**: every entry is an *entity*
+(company, research lab, dataset, data center, semiconductor, fund, …) connected to others
+through typed *relationships* (supplies, depends on, operates, invests in, …), each claim
+backed by a *source* with a confidence score. The graph is **machine-first** — every
+page ships a JSON (`/company/:slug.json`) and JSON-LD (`/company/:slug/ld.json`) view so
+agents can read it directly.
+
+## Stack
+
+| Layer      | Technology |
+|------------|-----------|
+| API        | Node + [Hono](https://hono.dev) + [Drizzle ORM](https://orm.drizzle.team) + PostgreSQL |
+| Web        | [SvelteKit](https://kit.svelte.dev) → Cloudflare Pages (`@sveltejs/adapter-cloudflare`) |
+| Media      | Cloudflare R2 |
+| Hosting    | Coolify on a VPS (project **GAMA**) for the API + Postgres |
+| Agents     | OpenAI-compatible LLM client (provider-agnostic) + Tavily/Exa web search |
+
+## Repository layout
+
+```
+packages/shared      # Shared TypeScript types & enums (@aintonlyai/shared)
+apps/api            # Hono API (Dockerfile, deploys to Coolify)
+apps/web            # SvelteKit site (deploys to Cloudflare Pages)
+docs/               # Architecture, deployment, env, API, agents
+docker-compose.yml  # Local Postgres for development
+```
+
+## Quick start (local)
+
+```bash
+pnpm install
+docker compose up -d            # Postgres on :5432 (see docker-compose.yml)
+cp .env.example apps/api/.env   # fill DATABASE_URL + secrets
+cp .env.example apps/web/.env
+cd apps/api && pnpm db:push && pnpm seed
+pnpm --filter @aintonlyai/api dev      # http://localhost:8787
+pnpm --filter @aintonlyai/web dev      # http://localhost:5173
+```
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Deployment](docs/DEPLOYMENT.md)
+- [Environment variables](docs/ENV.md)
+- [API reference](docs/API.md)
+- [Agents & admin console](docs/AGENTS.md)

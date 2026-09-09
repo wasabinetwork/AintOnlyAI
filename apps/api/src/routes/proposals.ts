@@ -77,10 +77,39 @@ export async function materialize(payload: any) {
     await emitEvent("source.added", null, { url: s.url });
   }
 
+  // Ensure any referenced slug has a corresponding entity row (LLM payloads may
+  // reference relationship/claim targets that were not listed in `entities`).
+  async function ensureEntity(slug: string | undefined): Promise<string | undefined> {
+    if (!slug) return undefined;
+    if (idBySlug.has(slug)) return idBySlug.get(slug);
+    const id = `ent_${slug}`;
+    await db
+      .insert(entities)
+      .values({
+        id,
+        type: "company",
+        name: slug.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+        slug,
+        aliases: [],
+        description: "",
+        website: "",
+        country: "",
+        founded: null,
+        status: "active",
+        categories: [],
+        tags: [],
+        confidence: "0.4",
+      })
+      .onConflictDoNothing();
+    emitEvent("entity.created", id, { name: slug, stub: true });
+    idBySlug.set(slug, id);
+    return id;
+  }
+
   // 3. relationships (slug-based)
   for (const r of payload?.relationships ?? []) {
-    const subjectId = idBySlug.get(r.subject_slug ?? r.subject_id);
-    const objectId = idBySlug.get(r.object_slug ?? r.object_id);
+    const subjectId = await ensureEntity(r.subject_slug ?? r.subject_id);
+    const objectId = await ensureEntity(r.object_slug ?? r.object_id);
     if (!subjectId || !objectId) continue;
     await db
       .insert(relationships)
@@ -103,11 +132,9 @@ export async function materialize(payload: any) {
 
   // 4. claims (slug-based, with source URLs)
   for (const c of payload?.claims ?? []) {
-    const subjectId = idBySlug.get(c.subject_slug ?? c.subject_id);
+    const subjectId = await ensureEntity(c.subject_slug ?? c.subject_id);
     if (!subjectId) continue;
-    const objectId = c.object_slug
-      ? idBySlug.get(c.object_slug) ?? null
-      : c.object_id ?? null;
+    const objectId = await ensureEntity(c.object_slug ?? c.object_id);
     const sourceIds = (c.source_urls ?? c.source_ids ?? [])
       .map((u: string) => sourceByUrl.get(u) ?? u)
       .filter(Boolean);
@@ -117,7 +144,7 @@ export async function materialize(payload: any) {
         id: c.id ?? `clm_${randomUUID()}`,
         subjectEntityId: subjectId,
         predicate: c.predicate ?? "ENABLES",
-        objectEntityId: objectId,
+        objectEntityId: objectId ?? null,
         objectText: c.object_text ?? null,
         statement: c.statement ?? "",
         confidence: String(c.confidence ?? "0.6"),

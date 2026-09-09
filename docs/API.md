@@ -1,0 +1,59 @@
+# API reference
+
+Base path: `/api/v1`. Protected routes require header `x-api-key: <ADMIN_API_KEY>`.
+
+## Entities
+| Method | Path | Notes |
+|--------|------|-------|
+| GET | `/entities` | Query: `type`, `category`, `q`, `limit`, `offset`. |
+| GET | `/entities/:type` | Entities filtered by type. |
+| GET | `/entities/:slug` | Single entity. |
+| GET | `/entities/:slug/relationships` | Incoming + outgoing relationships. |
+| GET | `/graph/:entityId` | Relationship graph (`depth` query, default 3). |
+
+## Browse / search
+| Method | Path | Notes |
+|--------|------|-------|
+| GET | `/browse/search?q=` | Full-text search across entities + claims. |
+| GET | `/browse/categories` | Categories with counts. |
+| GET | `/browse/relationships` | Relationship list (filter `predicate`, `entity`). |
+| GET | `/browse/claims` | Claims (filter `entity`, `verified`). |
+| GET | `/browse/sources` | Sources. |
+
+## Ingestion
+| Method | Path | Notes |
+|--------|------|-------|
+| POST | `/ingestion/research` | Submit raw research → creates a **pending proposal**. |
+
+## Proposals (protected)
+| Method | Path | Notes |
+|--------|------|-------|
+| GET | `/proposals` | Query `status` (`pending`/`approved`/`published`/`rejected`). |
+| GET | `/proposals/:id` | Proposal + payload. |
+| POST | `/proposals/:id/approve` | Materialize payload into the graph. |
+| POST | `/proposals/:id/reject` | Reject. |
+
+## Agents (protected)
+| Method | Path | Notes |
+|--------|------|-------|
+| POST | `/agents/research` | `{ name }` → runs Research agent, returns `proposalId`. |
+| POST | `/agents/discover` | `{ vertical }` → candidate entities for a layer. |
+| GET | `/agents/status` | Reports search provider + LLM config (no auth). |
+
+## Agent runs (protected)
+| Method | Path | Notes |
+|--------|------|-------|
+| GET | `/agent-runs` | Recent agent runs (status, metrics). |
+
+## Media
+| Method | Path | Notes |
+|--------|------|-------|
+| POST | `/media` | Multipart upload to R2 (returns 501 if R2 unconfigured). |
+
+## Example
+```bash
+curl https://api.aintonlyai.world/api/v1/graph/nvidia
+curl -H "x-api-key: $ADMIN_API_KEY" \
+  -X POST https://api.aintonlyai.world/api/v1/agents/research \
+  -H 'content-type: application/json' -d '{"name":"Coherent"}'
+```

@@ -1,0 +1,68 @@
+# Deployment
+
+## Prerequisites
+- A Cloudflare account with the `aintonlyai.world` zone.
+- A VPS running Coolify (project **GAMA**).
+- Git remote `https://git.gama.works/wasabi/AintOnlyAI` (Coolify pulls from it).
+- `wrangler` authenticated locally (`wrangler whoami` works).
+
+## 1. API + Postgres on Coolify (project GAMA)
+
+Created via the Coolify API under project `jjj4malkc5ld0tkijc1gbcqt`, production
+environment `wzn55cudyqgeligza45h9lv4`, server `nggk04040gc8sgwooos80w08`.
+
+- **Application** (`gn691ajagal2yfbzh5taks3j`): built from git with `build_pack=dockerfile`,
+  `dockerfile_location=/apps/api/Dockerfile`, `ports_exposes=8787`,
+  domain `https://api.aintonlyai.world`.
+- **Postgres** (`zx2fugcutlgulmy1qspfikwe`): Postgres 16, exposed internally as
+  `postgres://aintonlyai:<pw>@zx2fugcutlgulmy1qspfikwe:5432/aintonlyai`.
+
+Environment variables are set in the Coolify UI / API (`PATCH
+/api/v1/applications/{uuid}/envs/bulk`). See [ENV.md](ENV.md).
+
+After a new image is pushed: Coolify auto-pulls and redeploys. To force a rebuild:
+`POST /api/v1/deploy { uuid, force: true, force_build: true }`.
+
+### First-time DB setup (one-off, inside the running container)
+```bash
+C=gn691ajagal2yfbzh5taks3j-<suffix>
+docker exec -w /app $C pnpm --filter @aintonlyai/api exec \
+  drizzle-kit push --config drizzle.config.ts --force
+docker exec -w /app $C pnpm --filter @aintonlyai/api exec tsx src/seed/seed.ts
+```
+
+## 2. Web on Cloudflare Pages
+
+Project `aintonlyai-web` (output `.svelte-kit/cloudflare`). Deploy with the locally
+authenticated wrangler:
+
+```bash
+pnpm --filter @aintonlyai/web build
+npx wrangler pages deploy apps/web/.svelte-kit/cloudflare \
+  --project-name aintonlyai-web --commit-dirty=true
+```
+
+Set the Pages environment variable `PUBLIC_API_BASE=https://api.aintonlyai.world`
+(and `ADMIN_API_KEY` for the /admin console) in the Pages dashboard.
+
+## 3. DNS (Cloudflare)
+
+| Record | Target | Proxy |
+|--------|--------|-------|
+| `aintonlyai.world` (CNAME) | `aintonlyai-web.pages.dev` | orange |
+| `www.aintonlyai.world` (CNAME) | `aintonlyai-web.pages.dev` | orange |
+| `api.aintonlyai.world` (A) | `167.88.45.47` | grey (origin TLS via Coolify/Let's Encrypt) |
+
+## 4. Agents / LLM
+
+Set `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL*`, and `TAVILY_API_KEY` (or
+`EXA_API_KEY`) in the Coolify app environment, then redeploy. See
+[AGENTS.md](AGENTS.md).
+
+## Useful commands
+```bash
+pnpm --filter @aintonlyai/api dev      # local API on :8787
+pnpm --filter @aintonlyai/web dev      # local web on :5173
+pnpm --filter @aintonlyai/api db:push  # migrate
+pnpm --filter @aintonlyai/api seed     # seed 42 entities
+```

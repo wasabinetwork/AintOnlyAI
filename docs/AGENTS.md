@@ -1,0 +1,59 @@
+# Agents & admin console
+
+AintOnlyAI is **agent-native**: LLM agents research the AI stack, propose graph updates,
+and a human reviews them in the admin console before anything goes live.
+
+## Pipeline
+
+```
+Discovery ──▶ Research ──▶ Extraction ──▶ Verification
+   │             │              │              │
+   └─────────────┴──────────────┴──────────────┘
+            produces a pending Proposal (+ agent_run)
+```
+
+- **Discovery** (`runDiscovery`): given a vertical (e.g. *optical infrastructure*),
+  asks the LLM for specific companies/labs/projects in that layer.
+- **Research** (`researchEntity`): runs a live web search (Tavily/Exa), feeds the
+  results to the LLM, and produces a structured packet — entity description, typed
+  relationships, and sourced claims.
+- **Extraction** (`runResearch`): maps the packet into `entities` / `relationships` /
+  `claims` / `sources`, keyed by slug, and creates a **pending proposal**.
+- **Verification**: each claim carries a confidence score and the source URL it was
+  derived from (evidence-first).
+
+## Provider-agnostic LLM client (`src/lib/llm.ts`)
+Fully env-driven — no provider hardcoded:
+
+- `OPENAI_BASE_URL` — any OpenAI-compatible endpoint.
+- `OPENAI_API_KEY`
+- `OPENAI_MODEL_*` — per-role models (`DISCOVERY`, `RESEARCH`, `EXTRACT`, `VERIFICATION`),
+  falling back to `OPENAI_MODEL`.
+
+Point it at OpenAI, OpenRouter, Together, a local vLLM, etc.
+
+## Web search (`src/lib/search.ts`)
+Uses **Tavily** if `TAVILY_API_KEY` is set, else **Exa** if `EXA_API_KEY` is set. Falls
+back to model knowledge (empty results) when neither is configured.
+
+## Endpoints
+- `POST /api/v1/agents/research { name }` → `202` with `proposalId`.
+- `POST /api/v1/agents/discover { vertical }` → candidate list.
+- `GET  /api/v1/agents/status` → current provider/model config.
+
+## Review console (`/admin`)
+A SvelteKit page protected server-side by `ADMIN_API_KEY`:
+- **Run Research** form (triggers `/agents/research`).
+- **Agent Runs** feed (from `/agent-runs`).
+- **Pending Proposals** queue with **Approve** / **Reject** (calls `/proposals/:id/approve`
+  which materializes the payload into the live graph).
+
+Approving a proposal runs `materialize()` — it upserts entities (by slug), creates
+relationships and sourced claims, and emits change-events. Nothing reaches the public site
+until a human approves.
+
+## Typical loop
+1. `POST /agents/research { name: "Coherent" }`
+2. Open `/admin` → see the pending proposal.
+3. Review relationships/claims → **Approve**.
+4. Entity + graph now live at `api.aintonlyai.world` and rendered on the site.
