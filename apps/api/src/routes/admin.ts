@@ -19,7 +19,7 @@ const STUB_CATEGORIES: Record<string, string[]> = {
   "indium-phosphide-inp-semiconductor-technology": ["semiconductors", "optical_infrastructure"],
   "optical-transceivers": ["optical_infrastructure", "networking"],
   "high-power-inp-based-semiconductor-lasers": ["optical_infrastructure", "semiconductors"],
-  "u-s-based-manufacturing-and-supply-chain": ["semiconductors"],
+  "u-s-based-manufacturing-r-d-and-capacity-expansion": ["semiconductors"],
 };
 
 const rowCount = (r: unknown): number =>
