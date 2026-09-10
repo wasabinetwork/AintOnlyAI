@@ -157,7 +157,7 @@
     {:else}
       <h2>{payload.entity_hint ?? "Proposal"}</h2>
       <p class="sub">
-        tier {p.review_tier ?? "C"} · status {p.status} ·
+        tier {p.reviewTier ?? p.review_tier ?? "C"} · status {p.status} ·
         confidence {p.confidence ?? "—"} · {p.created_at?.slice(0, 10) ?? ""}
       </p>
 

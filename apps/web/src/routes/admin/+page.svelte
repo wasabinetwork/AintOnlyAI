@@ -66,7 +66,7 @@
               </a>
             </div>
             <div class="meta">
-              tier {p.review_tier ?? "C"} · {p.payload?.entities?.length ?? 0} entities ·
+              tier {p.reviewTier ?? p.review_tier ?? "C"} · {p.payload?.entities?.length ?? 0} entities ·
               {p.payload?.relationships?.length ?? 0} rels ·
               {p.payload?.claims?.length ?? 0} claims
             </div>
