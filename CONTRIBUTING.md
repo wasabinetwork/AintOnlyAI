@@ -71,8 +71,12 @@ deploys the site and API (see [Deployment](#deployment--ci) below).
 1. Create a feature branch off `main`: `git checkout -b fix/search-pagination`.
 2. Make your change. Run the quality gate locally (see below) before pushing.
 3. Push the branch and open a **pull request** targeting `main`.
-4. The CI `check` job runs lint + typecheck + build. It must pass.
-5. A maintainer reviews and merges. The `deploy` job then ships to production.
+4. The CI `check` job runs lint + typecheck + build. **Merging is blocked
+   until `check` is green** — branch protection requires the `CI / check`
+   status on every PR (the project owner retains a direct-push bypass for
+   emergencies).
+5. A maintainer reviews and merges once `check` is green. The `deploy` job then
+   ships to production.
 
 > External contributors without a Gitea account cannot open code PRs. For
 > open-source code contributions, contact the maintainer about getting a Gitea

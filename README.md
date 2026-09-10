@@ -65,6 +65,8 @@ pnpm verify        # lint + typecheck + build (identical to CI)
 - On every PR/push, Gitea Actions runs `.gitea/workflows/ci.yml`: a `check` job
   (lint + typecheck + build) and, only on `main`, a `deploy` job that ships the
   web app to **Cloudflare Pages** and the API to **Coolify**.
+- Merges into `main` are blocked until `check` is green (required status check;
+  the project owner keeps a direct-push bypass for emergencies).
 - Run `pnpm verify` locally to reproduce the CI gate before pushing.
 
 ## Contributing
