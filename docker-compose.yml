@@ -21,5 +21,18 @@ services:
     depends_on:
       - postgres
 
+  # Optional: run the API in Docker too (parity with Coolify prod).
+  # Off by default — local dev runs the API via `pnpm --filter @aintonlyai/api dev`.
+  # api:
+  #   build:
+  #     context: .
+  #     dockerfile: apps/api/Dockerfile
+  #   env_file:
+  #     - apps/api/.env
+  #   ports:
+  #     - "8787:8787"
+  #   depends_on:
+  #     - postgres
+
 volumes:
   pgdata:

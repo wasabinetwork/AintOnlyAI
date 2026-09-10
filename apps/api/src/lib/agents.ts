@@ -40,12 +40,25 @@ interface ResearchPacket {
 export async function researchEntity(name: string): Promise<{ packet: ResearchPacket; sources: { url: string; title: string; snippet: string }[] }> {
   const provider = searchProvider();
   const results = await webSearch(`${name} what they do AI infrastructure business`, 6);
+  // Second, ownership-angled pass: product-focused queries rarely surface
+  // subsidiaries/acquisitions, so OWNS/ACQUIRED edges would otherwise never
+  // be emitted even though the prompt allows them.
+  const ownResults = await webSearch(`${name} subsidiaries acquisitions owns major shareholders`, 3).catch(
+    () => [],
+  );
   const context = results
     .map((r, i) => `SOURCE ${i + 1} (${r.title} - ${r.url}):\n${r.content.slice(0, 1200)}`)
     .join("\n\n");
+  const ownContext =
+    ownResults.length > 0
+      ? `\n\nOWNERSHIP SOURCES (use these for OWNS / ACQUIRED / INVESTS_IN edges):\n` +
+        ownResults
+          .map((r, i) => `OWNERSHIP ${i + 1} (${r.title} - ${r.url}):\n${r.content.slice(0, 1200)}`)
+          .join("\n\n")
+      : "";
 
   const prompt = `Research the entity "${name}" for an AI-infrastructure knowledge graph.
-${provider !== "none" ? `Use the sources below (prefer statements you can tie to a SOURCE URL).\n\n${context}` : "Use your knowledge and provide plausible source URLs."}
+${provider !== "none" ? `Use the sources below (prefer statements you can tie to a SOURCE URL).\n\n${context}${ownContext}` : "Use your knowledge and provide plausible source URLs."}
 
 Return JSON:
 {

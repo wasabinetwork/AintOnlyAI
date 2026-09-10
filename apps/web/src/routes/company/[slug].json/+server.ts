@@ -5,7 +5,8 @@ import type { Entity } from "@aintonlyai/shared";
 
 export const GET: RequestHandler = async ({ params, fetch }) => {
   try {
-    const entity = await apiGet<Entity>(`/api/v1/entities/${params.slug}`, fetch);
+    const slug = params.slug.toLowerCase().trim();
+    const entity = await apiGet<Entity>(`/api/v1/entities/${slug}`, fetch);
     return json(entity);
   } catch {
     throw error(404, "Entity not found");

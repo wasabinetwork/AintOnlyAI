@@ -39,6 +39,8 @@ export const load: PageServerLoad = async ({ params, platform }) => {
     return {
       proposal,
       existingSlugs: new Set((existing.results ?? []).map((e) => e.slug)),
+      // Names + slugs for the fuzzy near-duplicate hints in the UI.
+      existingNames: (existing.results ?? []).map((e) => ({ slug: e.slug, name: e.name })),
       apiError: null as string | null,
       apiBase: API,
     };
@@ -46,6 +48,7 @@ export const load: PageServerLoad = async ({ params, platform }) => {
     return {
       proposal: null,
       existingSlugs: new Set<string>(),
+      existingNames: [] as { slug: string; name: string }[],
       apiError: e instanceof Error ? e.message : String(e),
       apiBase: API,
     };

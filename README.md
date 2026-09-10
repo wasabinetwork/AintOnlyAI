@@ -35,7 +35,9 @@ docker-compose.yml  # Local Postgres for development
 
 ```bash
 pnpm install
-docker compose up -d            # Postgres on :5432 (see docker-compose.yml)
+docker compose up -d            # Postgres on :5432 (see docker-compose.yml).
+                                # Compose provides Postgres only by design — the
+                                # API itself runs via pnpm dev below.
 cp .env.example apps/api/.env   # copy the ROOT .env.example into both apps
 cp .env.example apps/web/.env   # then fill DATABASE_URL + secrets in each
 cd apps/api && pnpm db:push && pnpm seed

@@ -1,7 +1,38 @@
 <script lang="ts">
   import type { PageData, ActionData } from "./$types";
+  import { ENTITY_TYPES } from "@aintonlyai/shared";
   export let data: PageData;
   export let form: ActionData;
+
+  const isKnownType = (t: unknown): boolean =>
+    typeof t === "string" && (ENTITY_TYPES as readonly string[]).includes(t);
+  // Heuristic near-duplicate match: substring (min length 4) or token-level
+  // edit distance ≤ 2. Deliberately conservative to avoid false alarms.
+  function normTok(s: string): string {
+    return (s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  }
+  function lev(a: string, b: string): number {
+    const m = a.length, n = b.length;
+    if (!m) return n;
+    if (!n) return m;
+    let prev = Array.from({ length: n + 1 }, (_, j) => j);
+    for (let i = 1; i <= m; i++) {
+      const cur = [i];
+      for (let j = 1; j <= n; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      }
+      prev = cur;
+    }
+    return prev[n];
+  }
+  function similar(a: string, b: string): boolean {
+    const A = normTok(a), B = normTok(b);
+    if (!A || !B) return false;
+    if (A.length >= 4 && B.length >= 4 && (A.includes(B) || B.includes(A))) return true;
+    const ta = A.split(" ").filter((t) => t.length >= 4);
+    const tb = B.split(" ").filter((t) => t.length >= 4);
+    return ta.some((x) => tb.some((y) => x === y || lev(x, y) <= 2));
+  }
 
   $: p = data.proposal;
   $: payload = p?.payload ?? {};
@@ -73,6 +104,37 @@
   $: stubRisk = [...referencedSlugs].filter(
     (s) => !selESlugs.has(s) && !data.existingSlugs.has(s),
   );
+  // Tier 1 (red): referenced-unlisted PLUS selected entities with an invalid
+  // type that kept rels/claims point at (server rejects them, then re-creates
+  // them as empty company stubs).
+  $: invalidReferenced = entities
+    .filter(
+      (e: any, i: number) =>
+        selE[i] && !isKnownType(e.type) && referencedSlugs.has(slugOf(e)),
+    )
+    .map(slugOf);
+  $: emptyStubs = [...new Set([...stubRisk, ...invalidReferenced])];
+  // Tier 2 (amber): selected, valid type, but no description AND no
+  // categories — lands as a thin low-quality row (not an empty stub).
+  $: thinRows = entities
+    .filter(
+      (e: any, i: number) =>
+        selE[i] &&
+        isKnownType(e.type) &&
+        !e.description &&
+        ((e.categories ?? []).length === 0),
+    )
+    .map(slugOf);
+  // Tier 3 (gray): stub-risk slugs that look like entities already in the DB
+  // under another slug/name (e.g. hyperscale-data-centers ≈ hyperscalers).
+  $: fuzzyHints = stubRisk
+    .map((s) => {
+      const hit = (data.existingNames ?? []).find(
+        (e: any) => e.slug !== s && (similar(s, e.slug) || similar(s, e.name)),
+      );
+      return hit ? { slug: s, match: hit } : null;
+    })
+    .filter((f): f is { slug: string; match: any } => f !== null);
   $: nameOf = (slug: string) => {
     const e = entities.find((x: any) => slugOf(x) === slug);
     return e ? e.name : slug.replace(/-/g, " ");
@@ -142,15 +204,36 @@
         </div>
       {/if}
 
-      {#if stubRisk.length > 0}
-        <div class="card" style="border-color:#e0a800;">
-          <h3>⚠ Will auto-create {stubRisk.length} stub{stubRisk.length === 1 ? "" : "s"} with current selection</h3>
+      {#if emptyStubs.length > 0}
+        <div class="card" style="border-color:#e74c3c;">
+          <h3>⛔ Will auto-create {emptyStubs.length} empty stub{emptyStubs.length === 1 ? "" : "s"} with current selection</h3>
           <p class="meta">
-            Referenced by kept relationships/claims but selected nowhere — these land in
-            the graph as empty, uncategorized rows. Uncheck the referencing rows to avoid them:
+            Referenced by kept relationships/claims but listed nowhere (or listed with an
+            invalid type) — these land as empty company rows. Uncheck the referencing
+            rows to avoid them:
           </p>
           <div style="display:flex; flex-wrap:wrap; gap:8px;">
-            {#each stubRisk as s}
+            {#each emptyStubs as s}
+              <span class="pred">{s}</span>
+            {/each}
+          </div>
+          {#if fuzzyHints.length > 0}
+            <div class="meta" style="margin-top:10px;">Possible duplicates already in the graph:</div>
+            {#each fuzzyHints as f}
+              <div class="meta"><code>{f.slug}</code> ≈ <strong>{f.match.name}</strong> ({f.match.slug})</div>
+            {/each}
+          {/if}
+        </div>
+      {/if}
+      {#if thinRows.length > 0}
+        <div class="card" style="border-color:#e0a800;">
+          <h3>⚠ {thinRows.length} thin {thinRows.length === 1 ? "row" : "rows"} (no description/categories)</h3>
+          <p class="meta">
+            Valid type, but no content — these land as low-quality rows, not empty stubs.
+            Uncheck to exclude, or approve and enrich later:
+          </p>
+          <div style="display:flex; flex-wrap:wrap; gap:8px;">
+            {#each thinRows as s}
               <span class="pred">{s}</span>
             {/each}
           </div>

@@ -5,7 +5,8 @@ import type { Entity } from "@aintonlyai/shared";
 
 export const GET: RequestHandler = async ({ params, fetch }) => {
   try {
-    const e = await apiGet<Entity>(`/api/v1/entities/${params.slug}`, fetch);
+    const slug = params.slug.toLowerCase().trim();
+    const e = await apiGet<Entity>(`/api/v1/entities/${slug}`, fetch);
     const ld = {
       "@context": "https://schema.org",
       "@type": "Organization",
