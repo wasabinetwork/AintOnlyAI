@@ -1,6 +1,7 @@
 <script lang="ts">
-  import type { PageData } from "./$types";
+  import type { PageData, ActionData } from "./$types";
   export let data: PageData;
+  export let form: ActionData;
 
   $: p = data.proposal;
   $: payload = p?.payload ?? {};
@@ -12,27 +13,72 @@
   function slugOf(e: any): string {
     return e.slug ?? (e.name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
   }
-
-  // Targets referenced by rels/claims that are neither listed as entities nor
-  // already in the DB: approving will auto-create these as empty stubs.
-  $: listedSlugs = new Set(entities.map(slugOf));
-  $: referencedSlugs = new Set<string>();
-  $: {
-    referencedSlugs = new Set<string>();
-    for (const r of relationships) {
-      for (const s of [r.subject_slug, r.object_slug]) if (s) referencedSlugs.add(s);
-    }
-    for (const c of claims) {
-      for (const s of [c.subject_slug, c.object_slug]) if (s) referencedSlugs.add(s);
-    }
+  function toggleIn(arr: boolean[], i: number) {
+    const next = arr.slice();
+    next[i] = !next[i];
+    return next;
   }
+
+  // Selection state (all checked by default). Checkboxes are associated with
+  // the single selForm below via the `form` attribute, so only checked
+  // indexes are submitted.
+  let selE: boolean[] = [];
+  let selR: boolean[] = [];
+  let selC: boolean[] = [];
+  $: if (selE.length !== entities.length) selE = entities.map(() => true);
+  $: if (selR.length !== relationships.length) selR = relationships.map(() => true);
+  $: if (selC.length !== claims.length) selC = claims.map(() => true);
+
+  $: selESlugs = new Set(
+    entities.filter((_: any, i: number) => selE[i]).map(slugOf),
+  );
+  // A checked rel/claim is KEPT only if every endpoint is selected or already
+  // in the DB — mirroring the server closure rule. Checked-but-uncovered rows
+  // would be dropped on submit and are shown dimmed.
+  $: relKept = relationships.map((r: any, i: number) => {
+    const ok = (s: string | undefined) =>
+      !s || selESlugs.has(s) || data.existingSlugs.has(s);
+    return !!(selR[i] && ok(r.subject_slug) && ok(r.object_slug));
+  });
+  $: claimKept = claims.map((c: any, i: number) => {
+    const ok = (s: string | undefined) =>
+      !s || selESlugs.has(s) || data.existingSlugs.has(s);
+    return !!(selC[i] && ok(c.subject_slug) && ok(c.object_slug));
+  });
+  $: kept = {
+    e: selE.filter(Boolean).length,
+    r: relKept.filter(Boolean).length,
+    c: claimKept.filter(Boolean).length,
+  };
+  $: droppedR = selR.filter(Boolean).length - kept.r;
+  $: droppedC = selC.filter(Boolean).length - kept.c;
+
+  // Stub risk recomputed from the KEPT selection: referenced by kept
+  // rels/claims, but neither selected as an entity nor already in the DB.
+  // Unchecking the referencing rows removes the warning in real time.
+  $: referencedSlugs = (() => {
+    const s = new Set<string>();
+    relationships.forEach((r: any, i: number) => {
+      if (!relKept[i]) return;
+      if (r.subject_slug) s.add(r.subject_slug);
+      if (r.object_slug) s.add(r.object_slug);
+    });
+    claims.forEach((c: any, i: number) => {
+      if (!claimKept[i]) return;
+      if (c.subject_slug) s.add(c.subject_slug);
+      if (c.object_slug) s.add(c.object_slug);
+    });
+    return s;
+  })();
   $: stubRisk = [...referencedSlugs].filter(
-    (s) => !listedSlugs.has(s) && !data.existingSlugs.has(s),
+    (s) => !selESlugs.has(s) && !data.existingSlugs.has(s),
   );
   $: nameOf = (slug: string) => {
     const e = entities.find((x: any) => slugOf(x) === slug);
     return e ? e.name : slug.replace(/-/g, " ");
   };
+  $: done = !!form?.selectionResult;
+  $: sel = form?.selectionResult as any;
 </script>
 
 <section class="section">
@@ -51,23 +97,44 @@
         confidence {p.confidence ?? "—"} · {p.created_at?.slice(0, 10) ?? ""}
       </p>
 
-      <div style="display:flex; gap:8px; margin:12px 0 20px;">
-        <form method="POST" action="?/approve">
-          <button class="btn approve">Approve &amp; publish</button>
-        </form>
-        <form method="POST" action="?/reject">
-          <button class="btn reject">Reject</button>
-        </form>
-      </div>
+      {#if done}
+        <div class="card" style="border-color:var(--green);">
+          <h3>Published selection</h3>
+          <p class="meta">
+            Landed {sel.included.entities} entities · {sel.included.relationships} rels ·
+            {sel.included.claims} claims. Dropped {sel.dropped.relationships} rels ·
+            {sel.dropped.claims} claims (endpoints not selected). Remainder discarded.
+          </p>
+          <a style="color:var(--accent);" href="/admin">← Back to queue</a>
+        </div>
+      {:else}
+        <div style="display:flex; gap:8px; margin:12px 0 20px; flex-wrap:wrap;">
+          <form method="POST" action="?/approve">
+            <button class="btn approve">Approve all</button>
+          </form>
+          <form method="POST" action="?/reject">
+            <button class="btn reject">Reject</button>
+          </form>
+          <form id="selForm" method="POST" action="?/approveSelected">
+            <button
+              class="btn approve"
+              disabled={kept.e + kept.r + kept.c === 0}
+              title="Approve only the checked rows"
+            >
+              Approve selected ({kept.e}e · {kept.r}r · {kept.c}c)
+            </button>
+          </form>
+        </div>
+      {/if}
 
       {#if stubRisk.length > 0}
         <div class="card" style="border-color:#e0a800;">
-          <h3>⚠ Will auto-create {stubRisk.length} stub{stubRisk.length === 1 ? "" : "s"} on approve</h3>
+          <h3>⚠ Will auto-create {stubRisk.length} stub{stubRisk.length === 1 ? "" : "s"} with current selection</h3>
           <p class="meta">
-            Referenced by relationships/claims but listed nowhere — these land in
-            the graph as empty, uncategorized rows:
+            Referenced by kept relationships/claims but selected nowhere — these land in
+            the graph as empty, uncategorized rows. Uncheck the referencing rows to avoid them:
           </p>
-          <div class="rel" style="display:flex; flex-wrap:wrap; gap:8px;">
+          <div style="display:flex; flex-wrap:wrap; gap:8px;">
             {#each stubRisk as s}
               <span class="pred">{s}</span>
             {/each}
@@ -77,8 +144,18 @@
 
       <div class="card">
         <h3>Entities ({entities.length})</h3>
-        {#each entities as e}
+        {#each entities as e, idx}
           <div class="rel" style="align-items:flex-start;">
+            <input
+              type="checkbox"
+              form="selForm"
+              name="entities"
+              value={idx}
+              checked={selE[idx]}
+              on:change={() => (selE = toggleIn(selE, idx))}
+              disabled={done}
+              title="include in selection"
+            />
             <div style="flex:1;">
               <div>
                 <strong>{e.name}</strong>
@@ -107,9 +184,24 @@
 
       <div class="card">
         <h3>Relationships ({relationships.length})</h3>
-        {#each relationships as r}
-          <div class="rel">
-            <span>{nameOf(r.subject_slug)} <strong>{r.predicate}</strong> {nameOf(r.object_slug)}</span>
+        {#each relationships as r, idx}
+          <div class="rel" style={relKept[idx] ? "" : "opacity:0.45;"}>
+            <input
+              type="checkbox"
+              form="selForm"
+              name="relationships"
+              value={idx}
+              checked={selR[idx]}
+              on:change={() => (selR = toggleIn(selR, idx))}
+              disabled={done}
+              title="include in selection"
+            />
+            <span>
+              {nameOf(r.subject_slug)} <strong>{r.predicate}</strong> {nameOf(r.object_slug)}
+              {#if selR[idx] && !relKept[idx]}
+                <span class="meta"> · dropped: endpoint not selected</span>
+              {/if}
+            </span>
             <span class="pred">{r.confidence ?? "—"}</span>
           </div>
         {:else}
@@ -119,12 +211,26 @@
 
       <div class="card">
         <h3>Claims ({claims.length})</h3>
-        {#each claims as c}
-          <div class="rel" style="align-items:flex-start;">
+        {#each claims as c, idx}
+          <div class="rel" style={claimKept[idx] ? "align-items:flex-start;" : "align-items:flex-start; opacity:0.45;"}>
+            <input
+              type="checkbox"
+              form="selForm"
+              name="claims"
+              value={idx}
+              checked={selC[idx]}
+              on:change={() => (selC = toggleIn(selC, idx))}
+              disabled={done}
+              title="include in selection"
+              style="margin-top:4px;"
+            />
             <div style="flex:1;">
               <div>{c.statement}</div>
               <div class="meta">
                 {c.predicate ?? "ENABLES"} · conf {c.confidence ?? "—"}
+                {#if selC[idx] && !claimKept[idx]}
+                  · dropped: endpoint not selected
+                {/if}
                 {#if (c.source_urls ?? []).length > 0}
                   · <a style="color:var(--accent);" href={c.source_urls[0]} target="_blank" rel="noreferrer">source</a>
                 {/if}
@@ -163,6 +269,10 @@
     cursor: pointer;
     font-size: 14px;
     font-weight: 600;
+  }
+  .btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
   }
   .approve {
     border-color: var(--green);

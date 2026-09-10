@@ -71,4 +71,30 @@ export const actions: Actions = {
     }
     throw redirect(303, "/admin");
   },
+  approveSelected: async ({ request, params, platform }) => {
+    const { API, KEY } = config(platform);
+    const f = await request.formData();
+    const nums = (k: string) =>
+      f
+        .getAll(k)
+        .map(Number)
+        .filter((n) => Number.isInteger(n) && n >= 0);
+    const body = {
+      entities: nums("entities"),
+      relationships: nums("relationships"),
+      claims: nums("claims"),
+    };
+    if (body.entities.length + body.relationships.length + body.claims.length === 0) {
+      return fail(400, { error: "nothing selected" });
+    }
+    try {
+      const res = await api(API, KEY, `/api/v1/proposals/${params.id}/approve-selected`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      return { selectionResult: res };
+    } catch {
+      return fail(500, { error: "approve-selected failed" });
+    }
+  },
 };

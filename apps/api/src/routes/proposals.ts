@@ -249,6 +249,80 @@ proposalsRouter.post("/:id/approve", protect(), async (c) => {
   return c.json({ id, status: "published" });
 });
 
+proposalsRouter.post("/:id/approve-selected", protect(), async (c) => {
+  const id = c.req.param("id");
+  if (!id) return c.json({ error: "missing id" }, 400);
+  const [row] = await db.select().from(proposals).where(eq(proposals.id, id)).limit(1);
+  if (!row) return c.json({ error: "not found" }, 404);
+  if (row.status === "approved" || row.status === "published") {
+    return c.json({ id, status: row.status });
+  }
+  // Selection = indexes into the stored payload arrays (stable, no
+  // client-side payload forging). Publish-once: remainder is discarded.
+  const body = await c.req.json().catch(() => ({}));
+  const pick = (v: unknown): number[] =>
+    Array.isArray(v)
+      ? [...new Set(v.filter((n) => Number.isInteger(n) && (n as number) >= 0))].map(Number)
+      : [];
+  const payload = (row.payload ?? {}) as any;
+  const allEntities: any[] = payload.entities ?? [];
+  const allRels: any[] = payload.relationships ?? [];
+  const allClaims: any[] = payload.claims ?? [];
+  const allSources: any[] = payload.sources ?? [];
+  const ei = pick(body.entities).filter((i) => i < allEntities.length);
+  const ri = pick(body.relationships).filter((i) => i < allRels.length);
+  const ci = pick(body.claims).filter((i) => i < allClaims.length);
+  if (ei.length + ri.length + ci.length === 0) {
+    return c.json({ error: "empty selection" }, 400);
+  }
+  const subEntities = ei.map((i) => allEntities[i]);
+  // Closure rule: a rel/claim is applied only if every endpoint slug is
+  // either selected or already in the DB — otherwise approving would
+  // silently auto-create the very stubs the reviewer unchecked.
+  const selSlugs = new Set(
+    subEntities.map((e) => e.slug ?? slugify(e.name)).filter(Boolean),
+  );
+  const existingRows = await db.select({ slug: entities.slug }).from(entities);
+  const known = new Set([...existingRows.map((r) => r.slug), ...selSlugs]);
+  const endSlugs = (o: any) => [o.subject_slug ?? o.subject_id, o.object_slug ?? o.object_id];
+  const subRels = ri
+    .map((i) => allRels[i])
+    .filter((r) => endSlugs(r).every((s) => !s || known.has(s)));
+  const subClaims = ci
+    .map((i) => allClaims[i])
+    .filter((cl) => endSlugs(cl).every((s) => !s || known.has(s)));
+  const usedUrls = new Set<string>();
+  for (const cl of subClaims) {
+    for (const u of cl.source_urls ?? cl.source_ids ?? []) usedUrls.add(u);
+  }
+  const subSources = allSources.filter(
+    (s) => (s.url && usedUrls.has(s.url)) || usedUrls.has(s.id),
+  );
+  await materialize({
+    entities: subEntities,
+    relationships: subRels,
+    claims: subClaims,
+    sources: subSources,
+  });
+  await db
+    .update(proposals)
+    .set({ status: "published", reviewedAt: new Date() })
+    .where(eq(proposals.id, id));
+  return c.json({
+    id,
+    status: "published",
+    included: {
+      entities: subEntities.length,
+      relationships: subRels.length,
+      claims: subClaims.length,
+    },
+    dropped: {
+      relationships: ri.length - subRels.length,
+      claims: ci.length - subClaims.length,
+    },
+  });
+});
+
 proposalsRouter.post("/:id/reject", protect(), async (c) => {
   const id = c.req.param("id");
   if (!id) return c.json({ error: "missing id" }, 400);

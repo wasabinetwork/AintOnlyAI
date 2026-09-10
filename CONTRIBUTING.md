@@ -31,6 +31,14 @@ proposal queue, and approve high-quality proposals. The console is protected by
 Cloudflare Access (allowlisted emails sign in with a one-time PIN) and is
 deliberately unlisted from the public nav.
 
+Each proposal opens a review page showing every entity (badged NEW vs EXISTS),
+relationship, claim, and source, plus a stub-risk callout for referenced targets
+that approving would auto-create as empty rows. Approval is selective: check
+only the rows you want and use **Approve selected** (unchecked rows are
+discarded, publish-once); **Approve all** takes everything; **Reject** drops the
+proposal. Relationships/claims whose endpoints you didn't select are dropped
+automatically so no new stubs slip in.
+
 ### Via the API (agents / automation)
 
 All mutation routes are protected by `ADMIN_API_KEY` (sent as
