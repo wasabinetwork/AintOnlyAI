@@ -5,6 +5,36 @@ import { db } from "../db";
 import { proposals, entities, relationships, claims, sources, agentRuns } from "../db/schema";
 import { emitEvent } from "../lib/events";
 import { protect } from "../lib/auth";
+import {
+  ENTITY_TYPES,
+  PREDICATES,
+  SOURCE_TYPES,
+  MVP_CATEGORIES,
+  type EntityType,
+  type Predicate,
+  type SourceType,
+} from "@aintonlyai/shared";
+
+const isEntityType = (t: unknown): t is EntityType =>
+  typeof t === "string" && (ENTITY_TYPES as readonly string[]).includes(t);
+const isPredicate = (p: unknown): p is Predicate =>
+  typeof p === "string" && (PREDICATES as readonly string[]).includes(p);
+const isSourceType = (t: unknown): t is SourceType =>
+  typeof t === "string" && (SOURCE_TYPES as readonly string[]).includes(t);
+// Canonical taxonomy: only MVP categories are written to the DB. Unknown
+// values are dropped (the original payload stays intact on the proposal row
+// for reviewer inspection).
+const canonicalCategories = (cats: unknown): string[] =>
+  Array.isArray(cats)
+    ? cats.filter(
+        (c): c is string =>
+          typeof c === "string" && (MVP_CATEGORIES as readonly string[]).includes(c),
+      )
+    : [];
+const isStubRow = (row: { confidence: unknown; description: unknown; categories: unknown }) =>
+  Number(row.confidence) < 0.6 &&
+  !row.description &&
+  (!Array.isArray(row.categories) || row.categories.length === 0);
 
 export const proposalsRouter = new Hono();
 
@@ -24,34 +54,52 @@ export async function materialize(payload: any) {
   const usedIds = new Set<string>();
 
   // 1. entities
+  // Unknown types are REJECTED (never defaulted to "company"); categories are
+  // filtered to the canonical MVP taxonomy. Existing low-confidence stubs
+  // (empty description + empty categories) are enriched in place instead of
+  // skipped, so re-research actually improves them.
   for (const e of payload?.entities ?? []) {
     if (!e?.name) continue;
     const slug = e.slug ?? slugify(e.name);
     if (idBySlug.has(slug)) continue;
+    if (!isEntityType(e.type)) continue;
+    const categories = canonicalCategories(e.categories);
+    const values = {
+      type: e.type,
+      name: e.name,
+      aliases: e.aliases ?? [],
+      description: e.description ?? "",
+      website: e.website ?? "",
+      country: e.country ?? "",
+      founded: e.founded ?? null,
+      status: e.status ?? "active",
+      categories,
+      tags: e.tags ?? [],
+      metrics: e.metrics ?? {},
+      confidence: String(e.confidence ?? "0.5"),
+      aiAdjacencyScore: e.ai_adjacency_score ?? null,
+      ticker: e.ticker ?? null,
+    };
+    const [existing] = await db
+      .select()
+      .from(entities)
+      .where(eq(entities.slug, slug))
+      .limit(1);
+    if (existing) {
+      idBySlug.set(slug, existing.id);
+      if (isStubRow(existing) && (values.description || categories.length > 0)) {
+        await db.update(entities).set(values).where(eq(entities.id, existing.id));
+        await emitEvent("entity.updated", existing.id, { name: e.name, enriched: true });
+      }
+      continue;
+    }
     let id = slug;
     while (usedIds.has(id)) id = `${slug}-${randomUUID().slice(0, 6)}`;
     usedIds.add(id);
     idBySlug.set(slug, id);
     await db
       .insert(entities)
-      .values({
-        id,
-        type: (e.type ?? "company") as any,
-        name: e.name,
-        slug,
-        aliases: e.aliases ?? [],
-        description: e.description ?? "",
-        website: e.website ?? "",
-        country: e.country ?? "",
-        founded: e.founded ?? null,
-        status: e.status ?? "active",
-        categories: e.categories ?? [],
-        tags: e.tags ?? [],
-        metrics: e.metrics ?? {},
-        confidence: String(e.confidence ?? "0.5"),
-        aiAdjacencyScore: e.ai_adjacency_score ?? null,
-        ticker: e.ticker ?? null,
-      })
+      .values({ id, slug, ...values })
       .onConflictDoNothing();
     await emitEvent("entity.created", id, { name: e.name });
   }
@@ -66,7 +114,7 @@ export async function materialize(payload: any) {
       .insert(sources)
       .values({
         id: sid,
-        type: (s.type ?? "web") as any,
+        type: isSourceType(s.type) ? s.type : "web",
         title: s.title ?? "",
         url: s.url,
         publisher: s.publisher ?? "",
@@ -118,6 +166,7 @@ export async function materialize(payload: any) {
 
   // 3. relationships (slug-based)
   for (const r of payload?.relationships ?? []) {
+    if (!isPredicate(r.predicate)) continue;
     const subjectId = await ensureEntity(r.subject_slug ?? r.subject_id);
     const objectId = await ensureEntity(r.object_slug ?? r.object_id);
     if (!subjectId || !objectId) continue;
@@ -143,7 +192,7 @@ export async function materialize(payload: any) {
   // 4. claims (slug-based, with source URLs)
   for (const c of payload?.claims ?? []) {
     const subjectId = await ensureEntity(c.subject_slug ?? c.subject_id);
-    if (!subjectId) continue;
+    if (!subjectId || !c.statement) continue;
     const objectId = await ensureEntity(c.object_slug ?? c.object_id);
     const sourceIds = (c.source_urls ?? c.source_ids ?? [])
       .map((u: string) => sourceByUrl.get(u) ?? u)
@@ -153,7 +202,7 @@ export async function materialize(payload: any) {
       .values({
         id: c.id ?? `clm_${randomUUID()}`,
         subjectEntityId: subjectId,
-        predicate: c.predicate ?? "ENABLES",
+        predicate: isPredicate(c.predicate) ? c.predicate : "ENABLES",
         objectEntityId: objectId ?? null,
         objectText: c.object_text ?? null,
         statement: c.statement ?? "",

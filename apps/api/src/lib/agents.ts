@@ -168,8 +168,8 @@ export interface CandidateEntity {
 }
 
 export async function runDiscovery(vertical: string): Promise<CandidateEntity[]> {
-  const prompt = `List 8-12 specific companies, labs, or projects that are part of the "${vertical}" layer of the AI industrial stack but are NOT typically thought of as "AI companies" (e.g. component suppliers, equipment makers, energy/fiber/cooling providers).
-Return JSON: { "candidates": [ { "name", "type" (company|research_lab|project|technology|product|university), "reason" } ] }`;
+  const prompt = `List 8-12 specific companies, labs, projects, or facilities that are part of the "${vertical}" layer of the AI industrial stack but are NOT typically thought of as "AI companies" (e.g. component suppliers, equipment makers, energy/fiber/cooling providers, fabs, data-center sites).
+Return JSON: { "candidates": [ { "name", "type" (company|research_lab|project|technology|product|university|facility), "reason" } ] }`;
   const data = await chatJSON<{ candidates: CandidateEntity[] }>({
     model: defaultModel("discovery"),
     messages: [

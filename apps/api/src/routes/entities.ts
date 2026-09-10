@@ -35,7 +35,13 @@ async function listEntities(c: any, forcedType?: string) {
     .select()
     .from(entities)
     .where(conditions.length ? and(...conditions) : undefined)
-    .orderBy(sort === "connections" ? desc(entities.aiAdjacencyScore) : desc(entities.updatedAt))
+    .orderBy(
+      // NULLS LAST: unscored rows must not outrank scored ones (Postgres
+      // puts NULLs first on DESC by default).
+      sort === "connections"
+        ? sql`${entities.aiAdjacencyScore} DESC NULLS LAST`
+        : desc(entities.updatedAt),
+    )
     .limit(limit)
     .offset(offset);
   return c.json({ count: rows.length, results: rows.map(serializeEntity) });
@@ -94,7 +100,17 @@ export async function graphHandler(c: any) {
     )
     SELECT subject_id, predicate, object_id FROM g
   `);
-  const edges = (rows as any).rows ?? rows;
+  const rawEdges = (rows as any).rows ?? rows;
+  // Dedupe by triple: the table has no unique constraint on
+  // (subject, predicate, object), so the same edge can exist twice.
+  const seen = new Set<string>();
+  const edges = [];
+  for (const e of rawEdges as any[]) {
+    const key = `${e.subject_id}|${e.predicate}|${e.object_id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    edges.push({ subject_id: e.subject_id, predicate: e.predicate, object_id: e.object_id });
+  }
   const ids = new Set<string>([entityId]);
   for (const e of edges) {
     ids.add(e.subject_id);
@@ -107,11 +123,7 @@ export async function graphHandler(c: any) {
   return c.json({
     depth,
     nodes: nodes.map(serializeEntity),
-    edges: edges.map((e: any) => ({
-      subject_id: e.subject_id,
-      predicate: e.predicate,
-      object_id: e.object_id,
-    })),
+    edges,
   });
 }
 

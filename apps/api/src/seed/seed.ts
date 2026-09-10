@@ -364,7 +364,7 @@ const DATA: SeedEntity[] = [
     country: "United States",
     website: "https://microsoft.com",
     description: "Hyperscaler building AI data centers and Azure AI infrastructure.",
-    categories: ["data_centers", "cloud"],
+    categories: ["data_centers"],
     confidence: 0.98,
     aiAdjacencyScore: 89,
     rel: [
@@ -381,10 +381,13 @@ const DATA: SeedEntity[] = [
     country: "United States",
     website: "https://aws.amazon.com",
     description: "Hyperscaler providing cloud and GPU compute for AI workloads.",
-    categories: ["data_centers", "cloud"],
+    categories: ["data_centers"],
     confidence: 0.97,
     aiAdjacencyScore: 88,
-    rel: [{ predicate: "USES", target: "nvidia", confidence: 0.95 }],
+    rel: [
+      { predicate: "USES", target: "nvidia", confidence: 0.95 },
+      { predicate: "INVESTS_IN", target: "anthropic", confidence: 0.9 },
+    ],
   },
   {
     slug: "google",
@@ -394,12 +397,14 @@ const DATA: SeedEntity[] = [
     country: "United States",
     website: "https://google.com",
     description: "Hyperscaler developing TPUs and operating large AI infrastructure.",
-    categories: ["data_centers", "cloud", "compute"],
+    categories: ["data_centers", "compute"],
     confidence: 0.97,
     aiAdjacencyScore: 90,
     rel: [
       { predicate: "MANUFACTURES", target: "tpu", confidence: 0.9 },
       { predicate: "USES", target: "nvidia", confidence: 0.85 },
+      { predicate: "OWNS", target: "deepmind", confidence: 0.98 },
+      { predicate: "DEVELOPS", target: "kubernetes", confidence: 0.9 },
     ],
   },
   {
@@ -527,7 +532,7 @@ const DATA: SeedEntity[] = [
   },
   {
     slug: "pytorch",
-    type: "github_repository",
+    type: "project",
     name: "PyTorch",
     website: "https://pytorch.org",
     description: "Open-source deep learning framework underpinning most AI research.",
@@ -579,6 +584,23 @@ const DATA: SeedEntity[] = [
     slug: "dc-digitalrealty",
     type: "data_center",
     name: "Digital Realty Campuses", description: "Global data-center and colocation campuses.", categories: ["data_centers"], country: "Global", confidence: 0.9, aiAdjacencyScore: 75,
+  },
+  {
+    slug: "kubernetes",
+    type: "project",
+    name: "Kubernetes", website: "https://kubernetes.io", description: "Open-source container orchestration platform underpinning AI training and inference infrastructure.", categories: ["open_source", "ai_infrastructure_software"], confidence: 0.92, aiAdjacencyScore: 78,
+    rel: [
+      { predicate: "USED_BY", target: "openai", confidence: 0.7 },
+    ],
+  },
+  {
+    slug: "kioxia",
+    type: "company",
+    name: "Kioxia", country: "Japan", website: "https://www.kioxia.com", description: "Produces NAND flash memory and SSDs used in AI storage infrastructure.", categories: ["memory"], confidence: 0.9, aiAdjacencyScore: 70,
+    rel: [
+      { predicate: "COMPETES_WITH", target: "samsung-electronics", confidence: 0.85 },
+      { predicate: "COMPETES_WITH", target: "micron", confidence: 0.85 },
+    ],
   }
 ];
 

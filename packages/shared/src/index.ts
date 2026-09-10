@@ -45,6 +45,8 @@ export const PREDICATES = [
 export type Predicate = (typeof PREDICATES)[number];
 
 export const SOURCE_TYPES = [
+  // "web" = generic web source (e.g. search-engine result without a clearer type)
+  "web",
   "company_website",
   "sec_filing",
   "government_document",
