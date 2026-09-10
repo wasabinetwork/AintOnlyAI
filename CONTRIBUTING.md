@@ -63,6 +63,10 @@ curl -X POST https://api.aintonlyai.world/api/v1/agents/research \
   -d '{"name":"Coherent"}'
 ```
 
+A nightly scheduled job researches the stalest entities automatically (up to 4
+per night) — its output also lands in the proposal queue for human review, so
+check `/admin` regularly even if you trigger nothing yourself.
+
 > Content contributions are governed by the editorial principle in the PRD:
 > *"Do not ask whether a company is an AI company. Ask whether the AI era would
 > be materially harder without it."*

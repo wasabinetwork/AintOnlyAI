@@ -1,0 +1,19 @@
+name: Nightly monitor
+
+# Phase 3 self-improving loop: each night, ask the API to research the stalest
+# entities (bounded). Every result lands as a pending proposal for human review
+# in /admin — the monitor never publishes anything itself.
+on:
+  schedule:
+    - cron: "0 2 * * *"
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger monitor (nightly x4)
+        run: |
+          curl -f --max-time 2400 -X POST "https://api.aintonlyai.world/api/v1/agents/monitor" \
+            -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
+            -H "content-type: application/json" \
+            -d '{"limit":4}'

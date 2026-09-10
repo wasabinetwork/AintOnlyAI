@@ -47,8 +47,23 @@ back to model knowledge (empty results) when neither is configured.
 
 ## Endpoints
 - `POST /api/v1/agents/research { name }` → `202` with `proposalId`.
-- `POST /api/v1/agents/discover { vertical }` → candidate list.
+- `POST /api/v1/agents/discover { vertical }` → candidate list (+ `runId`).
+- `POST /api/v1/agents/monitor { limit }` → researches the stalest entities
+  (bounded, default 4, max 10); each result is a pending proposal.
+- `GET  /api/v1/queues` → research queues (`stale`, `low_confidence`,
+  `orphans`, `unverified_claims`) with counts + samples.
+- `GET  /api/v1/change-events` → field-level change history.
 - `GET  /api/v1/agents/status` → current provider/model config.
+
+## Nightly loop
+`.gitea/workflows/monitor.yml` runs at 02:00 UTC daily: it calls
+`POST /api/v1/agents/monitor {"limit":4}` (authenticated with the
+`ADMIN_API_KEY` repo secret). Every monitored entity goes through the full
+research → extract → verify chain and lands as a **pending proposal** — the
+monitor never publishes; review happens in `/admin` each morning. Entity
+freshness (`last_researched_at` / `next_research_at`, tiered 7/30/90d by AI
+adjacency) is stamped on every materialize, so the loop always picks the
+stalest work first.
 
 ## Review console (`/admin`)
 A SvelteKit page protected server-side by `ADMIN_API_KEY`:

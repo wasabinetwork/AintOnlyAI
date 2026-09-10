@@ -55,13 +55,13 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
     const checks: VerifyCheck[] = [];
 
     // 1. Every claim should cite at least one source.
-    const claimsWithoutSources = claims.filter(
-      (c) => !((c.source_urls ?? c.source_ids ?? []).length),
+    const sourced = claims.filter(
+      (c) => ((c.source_urls ?? c.source_ids ?? []).length > 0),
     ).length;
     checks.push({
       name: "sources",
-      pass: claims.length === 0 || claimsWithoutSources === 0,
-      detail: `${sources.length} sources; ${claimsWithoutSources}/${claims.length} claims without sources`,
+      pass: sourced === claims.length,
+      detail: `${sources.length} sources; ${sourced}/${claims.length} claims cite sources`,
     });
 
     // 2. Publisher diversity (independent corroboration matters).

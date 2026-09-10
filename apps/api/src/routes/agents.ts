@@ -1,6 +1,9 @@
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
+import { sql } from "drizzle-orm";
+import { db } from "../db";
+import { entities } from "../db/schema";
 import { protect } from "../lib/auth";
 import { runResearch, runDiscovery } from "../lib/agents";
 import { searchProvider } from "../lib/search";
@@ -33,6 +36,35 @@ agentsRouter.post("/discover", protect(), zValidator("json", discoverSchema), as
   } catch (err) {
     return c.json({ error: "discovery_failed", detail: String(err) }, 500);
   }
+});
+
+// Nightly monitor (Phase 3 self-improving loop): picks the stalest/thinnest
+// entities (stubs first, then oldest next_research_at) and runs the full
+// research → extract → verify chain for each, sequentially. Bounded per call.
+// Called by the Gitea scheduled workflow; each result lands as a pending
+// proposal for human review — the monitor never publishes.
+agentsRouter.post("/monitor", protect(), async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const limit = Math.min(Math.max(Number(body.limit ?? 4) || 4, 1), 10);
+  const cands = await db
+    .select({ id: entities.id, slug: entities.slug, name: entities.name })
+    .from(entities)
+    .orderBy(
+      sql`(categories = '[]'::jsonb) DESC`,
+      sql`next_research_at ASC NULLS FIRST`,
+    )
+    .limit(limit);
+  const proposals: { entity: string; proposalId: string }[] = [];
+  const failures: { entity: string; error: string }[] = [];
+  for (const cand of cands) {
+    try {
+      const outcome = await runResearch(cand.name);
+      proposals.push({ entity: cand.name, proposalId: outcome.proposalId });
+    } catch (err) {
+      failures.push({ entity: cand.name, error: String(err).slice(0, 200) });
+    }
+  }
+  return c.json({ count: proposals.length, limit, proposals, failures }, 200);
 });
 
 agentsRouter.get("/status", (c) => {

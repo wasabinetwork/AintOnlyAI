@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { eq, and } from "drizzle-orm";
 import { randomUUID } from "crypto";
 import { db } from "../db";
-import { proposals, entities, relationships, claims, sources, agentRuns } from "../db/schema";
+import { proposals, entities, relationships, claims, sources, agentRuns, changeEvents } from "../db/schema";
 import { emitEvent } from "../lib/events";
 import { protect } from "../lib/auth";
 import {
@@ -35,6 +35,13 @@ const isStubRow = (row: { confidence: unknown; description: unknown; categories:
   Number(row.confidence) < 0.6 &&
   !row.description &&
   (!Array.isArray(row.categories) || row.categories.length === 0);
+
+// Research freshness: important entities get re-researched sooner.
+// Drives the monitor's stale queue (Phase 3 self-improving loop).
+function nextResearchDate(score: number | null | undefined): Date {
+  const days = score == null ? 30 : score >= 85 ? 7 : score >= 70 ? 30 : 90;
+  return new Date(Date.now() + days * 86400000);
+}
 
 export const proposalsRouter = new Hono();
 
@@ -82,6 +89,8 @@ export async function materialize(payload: any) {
       aiAdjacencyScore: e.ai_adjacency_score ?? null,
       ticker: e.ticker ?? null,
       lastVerifiedAt: verifiedBatch ? new Date() : undefined,
+      lastResearchedAt: new Date(),
+      nextResearchAt: nextResearchDate(e.ai_adjacency_score ?? null),
     };
     const [existing] = await db
       .select()
@@ -93,6 +102,38 @@ export async function materialize(payload: any) {
       if (isStubRow(existing) && (values.description || categories.length > 0)) {
         await db.update(entities).set(values).where(eq(entities.id, existing.id));
         await emitEvent("entity.updated", existing.id, { name: e.name, enriched: true });
+      } else if (
+        !isStubRow(existing) &&
+        (existing.description || (existing.categories ?? []).length > 0)
+      ) {
+        // Change detection: record transitions of previously-curated fields.
+        const watched: [string, unknown, unknown][] = [
+          ["description", existing.description, values.description],
+          ["website", existing.website, values.website],
+          ["country", existing.country, values.country],
+        ];
+        for (const [field, oldV, newV] of watched) {
+          if (oldV && newV && oldV !== newV) {
+            await db.insert(changeEvents).values({
+              entityId: existing.id,
+              field,
+              oldValue: oldV as string,
+              newValue: newV as string,
+            });
+          }
+        }
+        await db
+          .update(entities)
+          .set({
+            lastResearchedAt: new Date(),
+            nextResearchAt: nextResearchDate(
+              values.aiAdjacencyScore ?? existing.aiAdjacencyScore ?? null,
+            ),
+            ...(verifiedBatch && !existing.lastVerifiedAt
+              ? { lastVerifiedAt: new Date() }
+              : {}),
+          })
+          .where(eq(entities.id, existing.id));
       } else if (verifiedBatch && !existing.lastVerifiedAt) {
         await db
           .update(entities)
