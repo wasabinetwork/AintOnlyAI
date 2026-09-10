@@ -45,6 +45,9 @@
         <div class="rel">
           <span><strong>{r.agent_id ?? r.id}</strong> · {r.type}</span>
           <span class="pred">{r.status}</span>
+          {#if r.metrics?.proposal_id}
+            <a class="meta" style="color:var(--accent);" href={`/admin/proposals/${r.metrics.proposal_id}`}>proposal →</a>
+          {/if}
           <span style="margin-left:auto; color:var(--muted); font-size:12px;">{r.metrics ? JSON.stringify(r.metrics) : ""}</span>
         </div>
       {:else}
@@ -57,9 +60,13 @@
       {#each grouped.pending as p}
         <div class="rel" style="align-items:flex-start;">
           <div style="flex:1;">
-            <div><strong>{p.payload?.entity_hint ?? "(no hint)"}</strong></div>
+            <div>
+              <a style="color:var(--text);" href={`/admin/proposals/${p.id}`}>
+                <strong>{p.payload?.entity_hint ?? "(no hint)"}</strong>
+              </a>
+            </div>
             <div class="meta">
-              tier {p.review_tier} · {p.payload?.entities?.length ?? 0} entities ·
+              tier {p.review_tier ?? "C"} · {p.payload?.entities?.length ?? 0} entities ·
               {p.payload?.relationships?.length ?? 0} rels ·
               {p.payload?.claims?.length ?? 0} claims
             </div>
@@ -78,7 +85,12 @@
       <h3>Published ({grouped.approved.length})</h3>
       <div class="entity-list">
         {#each grouped.approved as p}
-          <div class="rel"><span>{p.payload?.entity_hint ?? p.id}</span><span class="pred">{p.status}</span></div>
+          <div class="rel">
+            <a style="color:var(--text);" href={`/admin/proposals/${p.id}`}>
+              <span>{p.payload?.entity_hint ?? p.id}</span>
+            </a>
+            <span class="pred">{p.status}</span>
+          </div>
         {/each}
       </div>
     </div>
