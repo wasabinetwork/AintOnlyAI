@@ -7,3 +7,6 @@ dist
 .svelte-kit
 .dev
 .vite
+
+# Local product/planning docs (not part of the shipped codebase)
+PRD.md

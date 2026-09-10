@@ -36,11 +36,17 @@ docker-compose.yml  # Local Postgres for development
 ```bash
 pnpm install
 docker compose up -d            # Postgres on :5432 (see docker-compose.yml)
-cp .env.example apps/api/.env   # fill DATABASE_URL + secrets
-cp .env.example apps/web/.env
+cp .env.example apps/api/.env   # copy the ROOT .env.example into both apps
+cp .env.example apps/web/.env   # then fill DATABASE_URL + secrets in each
 cd apps/api && pnpm db:push && pnpm seed
 pnpm --filter @aintonlyai/api dev      # http://localhost:8787
 pnpm --filter @aintonlyai/web dev      # http://localhost:5173
+```
+
+Before opening a PR, run the quality gate locally:
+
+```bash
+pnpm verify        # lint + typecheck + build (identical to CI)
 ```
 
 ## Documentation
@@ -50,3 +56,25 @@ pnpm --filter @aintonlyai/web dev      # http://localhost:5173
 - [Environment variables](docs/ENV.md)
 - [API reference](docs/API.md)
 - [Agents & admin console](docs/AGENTS.md)
+
+## Development & CI
+
+- `main` is the production branch and is **branch-protected**: direct pushes are
+  blocked (the project owner may bypass). All code changes go through a pull
+  request.
+- On every PR/push, Gitea Actions runs `.gitea/workflows/ci.yml`: a `check` job
+  (lint + typecheck + build) and, only on `main`, a `deploy` job that ships the
+  web app to **Cloudflare Pages** and the API to **Coolify**.
+- Run `pnpm verify` locally to reproduce the CI gate before pushing.
+
+## Contributing
+
+There are two ways to contribute:
+
+1. **Content (anyone, no account):** research a company/lab/technology and have
+   it reviewed into the knowledge graph via the `/admin` console or the agent API
+   (`POST /api/v1/agents/research` → review proposals). See
+   [CONTRIBUTING.md](CONTRIBUTING.md#1-contributing-content-anyone--no-account-needed).
+2. **Code (maintainers):** open a PR against `main`; the CI `check` must pass,
+   then merge to deploy. See
+   [CONTRIBUTING.md](CONTRIBUTING.md#2-contributing-code-maintainers-with-repo-access).
