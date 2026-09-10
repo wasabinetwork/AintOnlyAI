@@ -93,8 +93,8 @@ export const actions: Actions = {
         body: JSON.stringify(body),
       });
       return { selectionResult: res };
-    } catch {
-      return fail(500, { error: "approve-selected failed" });
+    } catch (e) {
+      return fail(500, { error: e instanceof Error ? e.message : "approve-selected failed" });
     }
   },
 };

@@ -238,8 +238,8 @@ proposalsRouter.post("/:id/approve", protect(), async (c) => {
   if (!id) return c.json({ error: "missing id" }, 400);
   const [row] = await db.select().from(proposals).where(eq(proposals.id, id)).limit(1);
   if (!row) return c.json({ error: "not found" }, 404);
-  if (row.status === "approved" || row.status === "published") {
-    return c.json({ id, status: row.status });
+  if (row.status !== "pending") {
+    return c.json({ id, status: row.status, error: "proposal is closed" }, 409);
   }
   await materialize(row.payload);
   await db
@@ -254,8 +254,8 @@ proposalsRouter.post("/:id/approve-selected", protect(), async (c) => {
   if (!id) return c.json({ error: "missing id" }, 400);
   const [row] = await db.select().from(proposals).where(eq(proposals.id, id)).limit(1);
   if (!row) return c.json({ error: "not found" }, 404);
-  if (row.status === "approved" || row.status === "published") {
-    return c.json({ id, status: row.status });
+  if (row.status !== "pending") {
+    return c.json({ id, status: row.status, error: "proposal is closed" }, 409);
   }
   // Selection = indexes into the stored payload arrays (stable, no
   // client-side payload forging). Publish-once: remainder is discarded.
@@ -326,6 +326,15 @@ proposalsRouter.post("/:id/approve-selected", protect(), async (c) => {
 proposalsRouter.post("/:id/reject", protect(), async (c) => {
   const id = c.req.param("id");
   if (!id) return c.json({ error: "missing id" }, 400);
+  const [existing] = await db
+    .select({ status: proposals.status })
+    .from(proposals)
+    .where(eq(proposals.id, id))
+    .limit(1);
+  if (!existing) return c.json({ error: "not found" }, 404);
+  if (existing.status !== "pending") {
+    return c.json({ id, status: existing.status, error: "proposal is closed" }, 409);
+  }
   await db
     .update(proposals)
     .set({ status: "rejected", reviewedAt: new Date() })

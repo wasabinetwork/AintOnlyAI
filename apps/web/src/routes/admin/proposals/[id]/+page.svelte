@@ -79,6 +79,8 @@
   };
   $: done = !!form?.selectionResult;
   $: sel = form?.selectionResult as any;
+  // Closed proposals (published / approved / rejected) are read-only review.
+  $: locked = !!p && p.status !== "pending";
 </script>
 
 <section class="section">
@@ -107,7 +109,20 @@
           </p>
           <a style="color:var(--accent);" href="/admin">← Back to queue</a>
         </div>
+      {:else if locked}
+        <div class="card">
+          <strong>
+            {p.status === "rejected" ? "Rejected" : "Published"}
+            {p.reviewed_at ? `on ${p.reviewed_at.slice(0, 10)}` : ""} — read-only review.
+          </strong>
+          <div class="meta">This proposal is closed; no further actions available.</div>
+        </div>
       {:else}
+        {#if form?.error}
+          <div class="card" style="border-color:#e74c3c;">
+            <strong>Action failed:</strong> {form.error}
+          </div>
+        {/if}
         <div style="display:flex; gap:8px; margin:12px 0 20px; flex-wrap:wrap;">
           <form method="POST" action="?/approve">
             <button class="btn approve">Approve all</button>
@@ -153,7 +168,7 @@
               value={idx}
               checked={selE[idx]}
               on:change={() => (selE = toggleIn(selE, idx))}
-              disabled={done}
+              disabled={done || locked}
               title="include in selection"
             />
             <div style="flex:1;">
@@ -193,7 +208,7 @@
               value={idx}
               checked={selR[idx]}
               on:change={() => (selR = toggleIn(selR, idx))}
-              disabled={done}
+              disabled={done || locked}
               title="include in selection"
             />
             <span>
@@ -220,7 +235,7 @@
               value={idx}
               checked={selC[idx]}
               on:change={() => (selC = toggleIn(selC, idx))}
-              disabled={done}
+              disabled={done || locked}
               title="include in selection"
               style="margin-top:4px;"
             />
