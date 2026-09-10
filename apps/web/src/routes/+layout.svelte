@@ -3,6 +3,26 @@
   import { API_BASE } from "$lib/api";
 
   const year = new Date().getFullYear();
+
+  const TOKEN_ADDRESS = "0x62F896c65bFF881D035c8fd6C039aEE5075f4BDf";
+  const TOKEN_URL = `https://www.ponsfamily.com/launchpad/${TOKEN_ADDRESS}`;
+  const TOKEN_SHORT = `${TOKEN_ADDRESS.slice(0, 6)}…${TOKEN_ADDRESS.slice(-6)}`;
+
+  let copied = false;
+  async function copyAddress() {
+    try {
+      await navigator.clipboard.writeText(TOKEN_ADDRESS);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = TOKEN_ADDRESS;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+    copied = true;
+    setTimeout(() => (copied = false), 1500);
+  }
 </script>
 
 <header class="site-header">
@@ -51,6 +71,23 @@
         rel="noreferrer">Contributing</a
       >
     </div>
+    <div>
+      <div class="footer-heading">Token</div>
+      <a href={TOKEN_URL} target="_blank" rel="noreferrer">AintOnlyAI Token</a>
+      <span class="contract-row">
+        <a
+          class="contract"
+          href={TOKEN_URL}
+          target="_blank"
+          rel="noreferrer"
+          title={TOKEN_ADDRESS}>{TOKEN_SHORT}</a
+        >
+        <button class="copy-btn" on:click={copyAddress} title="Copy contract address">
+          {copied ? "✓" : "⧉"}
+        </button>
+      </span>
+      <span class="chain">RobinHood Chain</span>
+    </div>
   </div>
   <div class="container footer-bottom">
     <span>© {year} AintOnlyAI</span>
@@ -64,8 +101,36 @@
   }
   .footer-grid {
     display: grid;
-    grid-template-columns: 2fr 1fr 1fr 1fr;
+    grid-template-columns: 2fr 1fr 1fr 1fr 1fr;
     gap: 28px;
+  }
+  .contract-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+  .contract-row .contract {
+    margin-bottom: 0;
+  }
+  .contract {
+    font-family: ui-monospace, monospace;
+    font-size: 13px;
+  }
+  .copy-btn {
+    background: none;
+    border: none;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 14px;
+    padding: 0 2px;
+  }
+  .copy-btn:hover {
+    color: var(--accent);
+  }
+  .chain {
+    display: block;
+    margin-bottom: 8px;
   }
   .footer-grid p {
     margin: 8px 0 0;
