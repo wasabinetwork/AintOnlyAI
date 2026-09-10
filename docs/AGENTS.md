@@ -13,14 +13,23 @@ Discovery ──▶ Research ──▶ Extraction ──▶ Verification
 ```
 
 - **Discovery** (`runDiscovery`): given a vertical (e.g. *optical infrastructure*),
-  asks the LLM for specific companies/labs/projects in that layer.
-- **Research** (`researchEntity`): runs a live web search (Tavily/Exa), feeds the
-  results to the LLM, and produces a structured packet — entity description, typed
+  asks the LLM for specific companies/labs/projects in that layer. Runs are
+  persisted (`discovery-agent` / `vertical_discovery`) with a returned `runId`.
+- **Research** (`researchEntity`): runs a live web search (Tavily/Exa) plus an
+  ownership-angled second pass (subsidiaries/acquisitions), feeds the results to
+  the LLM, and produces a structured packet — entity description, typed
   relationships, and sourced claims.
-- **Extraction** (`runResearch`): maps the packet into `entities` / `relationships` /
-  `claims` / `sources`, keyed by slug, and creates a **pending proposal**.
-- **Verification**: each claim carries a confidence score and the source URL it was
-  derived from (evidence-first).
+- **Extraction** (`extractResearch`): audited stage mapping the packet into
+  `entities` / `relationships` / `claims` / `sources`, keyed by slug, plus
+  structural metrics — logged as `extraction-agent` / `packet_extraction`.
+- **Verification** (`verifyProposal`, advisory only): runs automatically on every
+  new proposal — source presence + publisher diversity, schema validity,
+  graph-overlap check, and an LLM judge scoring each claim against its cited
+  sources. Emits `verified` / `needs_review` / `rejected` with per-check notes,
+  sets the display tier (A/B/C), marks supported claims `verified`, and logs
+  `verification-agent` / `proposal_verification` (+ `verification.completed`
+  event). **It never publishes: every proposal still requires human approval in
+  `/admin` (deliberate deviation from PRD §27 auto-publish).**
 
 ## Provider-agnostic LLM client (`src/lib/llm.ts`)
 Fully env-driven — no provider hardcoded:

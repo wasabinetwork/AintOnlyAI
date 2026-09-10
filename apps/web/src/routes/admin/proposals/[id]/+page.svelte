@@ -161,6 +161,31 @@
         confidence {p.confidence ?? "—"} · {p.created_at?.slice(0, 10) ?? ""}
       </p>
 
+      {#if payload.verification}
+        {@const v = payload.verification}
+        <div
+          class="card"
+          style={v.verdict === "verified"
+            ? "border-color:var(--green);"
+            : v.verdict === "rejected"
+              ? "border-color:#e74c3c;"
+              : "border-color:#e0a800;"}
+        >
+          <h3>Verification: {v.verdict} (tier {v.tier ?? "?"})</h3>
+          <p class="meta">Advisory only — publishing still requires your approval.</p>
+          {#each v.checks ?? [] as chk}
+            <div class="rel">
+              <span>{chk.pass ? "✓" : "✗"} {chk.name}</span>
+              <span class="meta">{chk.detail}</span>
+            </div>
+          {/each}
+        </div>
+      {:else if p.status === "pending"}
+        <div class="card"><p class="meta">Verification running… refresh shortly.</p></div>
+      {:else}
+        <div class="card"><p class="meta">Not verified (legacy proposal, predates the verification stage).</p></div>
+      {/if}
+
       {#if done}
         <div class="card" style="border-color:var(--green);">
           <h3>Published selection</h3>

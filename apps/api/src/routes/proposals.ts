@@ -57,7 +57,9 @@ export async function materialize(payload: any) {
   // Unknown types are REJECTED (never defaulted to "company"); categories are
   // filtered to the canonical MVP taxonomy. Existing low-confidence stubs
   // (empty description + empty categories) are enriched in place instead of
-  // skipped, so re-research actually improves them.
+  // skipped, so re-research actually improves them. Rows landing from a
+  // verification-verdict=verified proposal get lastVerifiedAt stamped.
+  const verifiedBatch = (payload as any)?.verification?.verdict === "verified";
   for (const e of payload?.entities ?? []) {
     if (!e?.name) continue;
     const slug = e.slug ?? slugify(e.name);
@@ -79,6 +81,7 @@ export async function materialize(payload: any) {
       confidence: String(e.confidence ?? "0.5"),
       aiAdjacencyScore: e.ai_adjacency_score ?? null,
       ticker: e.ticker ?? null,
+      lastVerifiedAt: verifiedBatch ? new Date() : undefined,
     };
     const [existing] = await db
       .select()
@@ -90,6 +93,11 @@ export async function materialize(payload: any) {
       if (isStubRow(existing) && (values.description || categories.length > 0)) {
         await db.update(entities).set(values).where(eq(entities.id, existing.id));
         await emitEvent("entity.updated", existing.id, { name: e.name, enriched: true });
+      } else if (verifiedBatch && !existing.lastVerifiedAt) {
+        await db
+          .update(entities)
+          .set({ lastVerifiedAt: new Date() })
+          .where(eq(entities.id, existing.id));
       }
       continue;
     }

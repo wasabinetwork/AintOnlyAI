@@ -28,8 +28,8 @@ const discoverSchema = z.object({
 agentsRouter.post("/discover", protect(), zValidator("json", discoverSchema), async (c) => {
   try {
     const { vertical } = c.req.valid("json");
-    const candidates = await runDiscovery(vertical);
-    return c.json({ vertical, count: candidates.length, candidates }, 200);
+    const { candidates, runId } = await runDiscovery(vertical);
+    return c.json({ vertical, count: candidates.length, candidates, runId }, 200);
   } catch (err) {
     return c.json({ error: "discovery_failed", detail: String(err) }, 500);
   }

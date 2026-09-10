@@ -25,7 +25,8 @@ src/
     events.ts         # change-event emitter
     llm.ts            # OpenAI-compatible chat client (provider-agnostic)
     search.ts         # Tavily / Exa web search
-    agents.ts         # Discovery → Research → Extraction → Verification
+    agents.ts         # Discovery + Research + Extraction stages
+    verify.ts         # Standalone Verification (advisory verdicts, never publishes)
   routes/
     entities.ts       # list / type / get / relationships / graph
     browse.ts         # search, categories, relationships, claims, sources

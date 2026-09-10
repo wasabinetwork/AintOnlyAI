@@ -4,6 +4,7 @@ import { db } from "../db";
 import { proposals, agentRuns } from "../db/schema";
 import { chatJSON, defaultModel } from "./llm";
 import { webSearch, searchProvider } from "./search";
+import { verifyProposal } from "./verify";
 
 export function slugify(s: string): string {
   return s
@@ -85,18 +86,28 @@ export interface ResearchOutcome {
   agentRunId: string;
 }
 
-export async function runResearch(name: string): Promise<ResearchOutcome> {
+export interface ExtractionResult {
+  entities: any[];
+  relationships: any[];
+  claims: any[];
+  sources: any[];
+  metrics: Record<string, unknown>;
+  runId: string;
+}
+
+// Standalone Extraction stage (PRD §12): converts a research packet into
+// slug-keyed entities/relationships/claims/sources plus structural metrics.
+// Audited as its own agent_runs row (extraction-agent / packet_extraction).
+export async function extractResearch(packet: ResearchPacket): Promise<ExtractionResult> {
   const runId = randomUUID();
   await db.insert(agentRuns).values({
     id: runId,
-    agentId: "research-agent",
-    type: "company_deep_research",
+    agentId: "extraction-agent",
+    type: "packet_extraction",
     status: "running",
-    metrics: { entity: name },
+    metrics: {},
   });
-
   try {
-    const { packet } = await researchEntity(name);
     const e = packet.entity;
     const mainSlug = slugify(e.name);
 
@@ -151,23 +162,72 @@ export async function runResearch(name: string): Promise<ResearchOutcome> {
       });
     }
 
+    const byType: Record<string, number> = {};
+    for (const x of entities) byType[x.type ?? "unknown"] = (byType[x.type ?? "unknown"] ?? 0) + 1;
+    const confs = [...entities, ...relationships, ...claims]
+      .map((x) => Number(x.confidence ?? 0.5))
+      .filter((n) => Number.isFinite(n));
+    const metrics = {
+      entities: entities.length,
+      relationships: relationships.length,
+      claims: claims.length,
+      sources: srcList.length,
+      byType,
+      avgConfidence: confs.length ? confs.reduce((a, b) => a + b, 0) / confs.length : 0,
+    };
+    await db
+      .update(agentRuns)
+      .set({ status: "finished", finishedAt: new Date(), metrics })
+      .where(eq(agentRuns.id, runId));
+    return { entities, relationships, claims, sources: srcList, metrics, runId };
+  } catch (err) {
+    await db
+      .update(agentRuns)
+      .set({ status: "failed", finishedAt: new Date(), metrics: { error: String(err) } })
+      .where(eq(agentRuns.id, runId));
+    throw err;
+  }
+}
+
+export async function runResearch(name: string): Promise<ResearchOutcome> {
+  const runId = randomUUID();
+  await db.insert(agentRuns).values({
+    id: runId,
+    agentId: "research-agent",
+    type: "company_deep_research",
+    status: "running",
+    metrics: { entity: name },
+  });
+
+  try {
+    const { packet } = await researchEntity(name);
+    const entityName = packet.entity.name;
+    const { entities, relationships, claims, sources, metrics } =
+      await extractResearch(packet);
+
     const [row] = await db
       .insert(proposals)
       .values({
         agentId: "research-agent",
         researchType: "company_deep_research",
-        payload: { entity_hint: name, entities, relationships, claims, sources: srcList },
+        payload: { entity_hint: name, entities, relationships, claims, sources, metrics },
         confidence: "0.8",
         reviewTier: "C",
       })
       .returning({ id: proposals.id });
+
+    // Verification runs in the background: advisory only, never publishes.
+    // The detail page shows "pending" until its verdict lands on the payload.
+    verifyProposal(row.id).catch((e) =>
+      console.error(`[verify] background verification failed for ${row.id}:`, e),
+    );
 
     await db
       .update(agentRuns)
       .set({ status: "finished", finishedAt: new Date(), metrics: { proposal_id: row.id, relationships: relationships.length, claims: claims.length } })
       .where(eq(agentRuns.id, runId));
 
-    return { proposalId: row.id, entityName: e.name, relationships: relationships.length, claims: claims.length, agentRunId: runId };
+    return { proposalId: row.id, entityName, relationships: relationships.length, claims: claims.length, agentRunId: runId };
   } catch (err) {
     await db.update(agentRuns).set({ status: "failed", finishedAt: new Date(), metrics: { error: String(err) } }).where(eq(agentRuns.id, runId));
     throw err;
@@ -180,15 +240,42 @@ export interface CandidateEntity {
   reason: string;
 }
 
-export async function runDiscovery(vertical: string): Promise<CandidateEntity[]> {
-  const prompt = `List 8-12 specific companies, labs, projects, or facilities that are part of the "${vertical}" layer of the AI industrial stack but are NOT typically thought of as "AI companies" (e.g. component suppliers, equipment makers, energy/fiber/cooling providers, fabs, data-center sites).
-Return JSON: { "candidates": [ { "name", "type" (company|research_lab|project|technology|product|university|facility), "reason" } ] }`;
-  const data = await chatJSON<{ candidates: CandidateEntity[] }>({
-    model: defaultModel("discovery"),
-    messages: [
-      { role: "system", content: SYSTEM },
-      { role: "user", content: prompt },
-    ],
+export async function runDiscovery(
+  vertical: string,
+): Promise<{ candidates: CandidateEntity[]; runId: string }> {
+  const runId = randomUUID();
+  await db.insert(agentRuns).values({
+    id: runId,
+    agentId: "discovery-agent",
+    type: "vertical_discovery",
+    status: "running",
+    metrics: { vertical },
   });
-  return data.candidates ?? [];
+  try {
+    const prompt = `List 8-12 specific companies, labs, projects, or facilities that are part of the "${vertical}" layer of the AI industrial stack but are NOT typically thought of as "AI companies" (e.g. component suppliers, equipment makers, energy/fiber/cooling providers, fabs, data-center sites).
+Return JSON: { "candidates": [ { "name", "type" (company|research_lab|project|technology|product|university|facility), "reason" } ] }`;
+    const data = await chatJSON<{ candidates: CandidateEntity[] }>({
+      model: defaultModel("discovery"),
+      messages: [
+        { role: "system", content: SYSTEM },
+        { role: "user", content: prompt },
+      ],
+    });
+    const candidates = data.candidates ?? [];
+    await db
+      .update(agentRuns)
+      .set({
+        status: "finished",
+        finishedAt: new Date(),
+        metrics: { vertical, count: candidates.length },
+      })
+      .where(eq(agentRuns.id, runId));
+    return { candidates, runId };
+  } catch (err) {
+    await db
+      .update(agentRuns)
+      .set({ status: "failed", finishedAt: new Date(), metrics: { vertical, error: String(err) } })
+      .where(eq(agentRuns.id, runId));
+    throw err;
+  }
 }

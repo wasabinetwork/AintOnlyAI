@@ -5,6 +5,7 @@ import { db } from "../db";
 import { proposals } from "../db/schema";
 import { emitEvent } from "../lib/events";
 import { protect } from "../lib/auth";
+import { verifyProposal } from "../lib/verify";
 
 export const ingestionRouter = new Hono();
 
@@ -45,6 +46,11 @@ ingestionRouter.post("/research", protect(), zValidator("json", researchSchema),
     proposal_id: row.id,
     agent_id: body.agent_id,
   });
+
+  // Verification runs in the background: advisory only, never publishes.
+  verifyProposal(row.id).catch((e) =>
+    console.error(`[verify] background verification failed for ${row.id}:`, e),
+  );
 
   return c.json({ proposal_id: row.id, status: "pending", review_tier: confidence >= 0.85 ? "A" : confidence >= 0.6 ? "B" : "C" }, 202);
 });
