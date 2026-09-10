@@ -43,7 +43,7 @@
       <h3>Agent Runs ({data.runs.length})</h3>
       {#each data.runs.slice(0, 20) as r}
         <div class="rel">
-          <span><strong>{r.agent_id}</strong> · {r.type}</span>
+          <span><strong>{r.agent_id ?? r.id}</strong> · {r.type}</span>
           <span class="pred">{r.status}</span>
           <span style="margin-left:auto; color:var(--muted); font-size:12px;">{r.metrics ? JSON.stringify(r.metrics) : ""}</span>
         </div>
