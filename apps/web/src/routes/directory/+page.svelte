@@ -1,0 +1,43 @@
+<script lang="ts">
+  import type { PageData } from "./$types";
+
+  export let data: PageData;
+</script>
+
+<section class="section">
+  <div class="container">
+    <h2>Directory</h2>
+    <p class="sub">Every entity in the AI-era knowledge graph, by category.</p>
+
+    <div class="grid cat-grid">
+      {#each data.categories as c}
+        <a class="cat-card" href={`/search?category=${encodeURIComponent(c.category)}`}>
+          <div class="name">{c.category.replace(/_/g, " ")}</div>
+          <div class="count">{c.count} entities</div>
+        </a>
+      {/each}
+    </div>
+  </div>
+</section>
+
+<section class="section" style="padding-top:0;">
+  <div class="container">
+    <h2>All entities</h2>
+    <p class="sub">{data.entities.length} entities · most recently updated first</p>
+    <div class="entity-list">
+      {#each data.entities as e}
+        <a class="entity-row" href={`/company/${e.slug}`}>
+          <div>
+            <div>{e.name}{e.ticker ? ` (${e.ticker})` : ""}</div>
+            <div class="meta">{e.type.replace(/_/g, " ")} · {e.country}</div>
+          </div>
+          {#if e.ai_adjacency_score}
+            <div class="score">{e.ai_adjacency_score}</div>
+          {/if}
+        </a>
+      {:else}
+        <p style="color:var(--muted);">No entities yet.</p>
+      {/each}
+    </div>
+  </div>
+</section>

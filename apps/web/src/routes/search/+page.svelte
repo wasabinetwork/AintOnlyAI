@@ -21,7 +21,7 @@
     </form>
 
     <h2 style="margin-top:28px;">
-      {data.q ? `Results for "${data.q}"` : data.category ? `Category: ${data.category.replace(/_/g, " ")}` : "Explore"}
+      {data.q ? `Results for "${data.q}"` : data.category ? `Category: ${data.category.replace(/_/g, " ")}` : "Browse all entities"}
     </h2>
     <p class="sub">{data.results.length} entities</p>
 

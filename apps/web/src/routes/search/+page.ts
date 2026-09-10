@@ -5,7 +5,7 @@ import type { Entity } from "@aintonlyai/shared";
 export const load: PageLoad = async ({ url, fetch }) => {
   const q = url.searchParams.get("q") ?? "";
   const category = url.searchParams.get("category") ?? "";
-  let results: Entity[] = [];
+  let results: Entity[];
   if (q) {
     const r = await apiGet<{ results: Entity[] }>(
       `/api/v1/browse/search?q=${encodeURIComponent(q)}`,
@@ -15,6 +15,13 @@ export const load: PageLoad = async ({ url, fetch }) => {
   } else if (category) {
     const r = await apiGet<{ results: Entity[] }>(
       `/api/v1/entities?category=${encodeURIComponent(category)}`,
+      fetch,
+    );
+    results = r.results;
+  } else {
+    // Bare /search is the Explore view: show recently updated entities
+    const r = await apiGet<{ results: Entity[] }>(
+      "/api/v1/entities?sort=recent&limit=50",
       fetch,
     );
     results = r.results;

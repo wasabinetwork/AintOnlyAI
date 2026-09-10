@@ -27,7 +27,9 @@ Flow:
 ### Via the admin console (human)
 
 Open `/admin` on the web app, trigger research on a subject, review the
-proposal queue, and approve high-quality proposals.
+proposal queue, and approve high-quality proposals. The console is protected by
+Cloudflare Access (allowlisted emails sign in with a one-time PIN) and is
+deliberately unlisted from the public nav.
 
 ### Via the API (agents / automation)
 

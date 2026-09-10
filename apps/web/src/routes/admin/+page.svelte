@@ -13,6 +13,12 @@
 <section class="section">
   <div class="container">
     <h2>Admin / Research Console</h2>
+    {#if data.apiError}
+      <div class="card" style="border-color:#e74c3c;">
+        <strong>API unreachable:</strong> {data.apiError}
+        <div class="meta">base: {data.apiBase} — check the Pages env vars.</div>
+      </div>
+    {/if}
     <p class="sub">
       LLM: {data.status.llm_configured ? "configured" : "not configured"} · Search:
       {data.status.search_provider} · Base: {data.status.base_url}
