@@ -1,7 +1,7 @@
 import { randomUUID } from "crypto";
-import { eq } from "drizzle-orm";
+import { eq, or } from "drizzle-orm";
 import { db } from "../db";
-import { proposals, agentRuns } from "../db/schema";
+import { proposals, agentRuns, entities, relationships, claims } from "../db/schema";
 import { chatJSON, defaultModel } from "./llm";
 import { webSearch, searchProvider } from "./search";
 import { verifyProposal } from "./verify";
@@ -51,6 +51,42 @@ interface ResearchPacket {
 
 export async function researchEntity(name: string): Promise<{ packet: ResearchPacket; sources: { url: string; title: string; snippet: string }[] }> {
   const provider = searchProvider();
+  // Flywheel: when the subject already exists, feed its verified knowledge
+  // back in so the LLM builds on (never duplicates) the graph and flags
+  // contradictions instead of re-stating known facts.
+  let knownContext = "";
+  try {
+    const slug = slugify(name);
+    const [known] = await db
+      .select()
+      .from(entities)
+      .where(or(eq(entities.slug, slug), eq(entities.id, slug)))
+      .limit(1);
+    if (known) {
+      const [knownClaims, knownRels] = await Promise.all([
+        db
+          .select()
+          .from(claims)
+          .where(eq(claims.subjectEntityId, known.id))
+          .limit(10),
+        db
+          .select()
+          .from(relationships)
+          .where(
+            or(eq(relationships.subjectId, known.id), eq(relationships.objectId, known.id)),
+          )
+          .limit(15),
+      ]);
+      const verified = knownClaims.filter((c) => c.verified);
+      knownContext =
+        `\n\nKNOWN GRAPH CONTEXT for "${known.name}" (already in our database — do NOT re-propose these as new; extend them, and flag anything contradicting them):\n` +
+        `Description: ${(known.description || "").slice(0, 600)}\n` +
+        `Verified claims:\n${verified.map((c) => `- ${c.statement}`).join("\n") || "(none)"}\n` +
+        `Known relationships:\n${knownRels.map((r) => `- ${r.subjectId} ${r.predicate} ${r.objectId}`).join("\n") || "(none)"}\n`;
+    }
+  } catch {
+    knownContext = "";
+  }
   const results = await webSearch(`${name} what they do AI infrastructure business`, 6);
   // Second, ownership-angled pass: product-focused queries rarely surface
   // subsidiaries/acquisitions, so OWNS/ACQUIRED edges would otherwise never
@@ -70,7 +106,7 @@ export async function researchEntity(name: string): Promise<{ packet: ResearchPa
       : "";
 
   const prompt = `Research the entity "${name}" for an AI-infrastructure knowledge graph.
-${provider !== "none" ? `Use the sources below (prefer statements you can tie to a SOURCE URL).\n\n${context}${ownContext}` : "Use your knowledge and provide plausible source URLs."}
+${provider !== "none" ? `Use the sources below (prefer statements you can tie to a SOURCE URL).\n\n${context}${ownContext}${knownContext}` : "Use your knowledge and provide plausible source URLs."}
 
 Return JSON:
 {

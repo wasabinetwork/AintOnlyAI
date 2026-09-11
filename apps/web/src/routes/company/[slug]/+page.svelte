@@ -30,15 +30,25 @@
 </section>
 
 <div class="container">
+  {#if entity.metrics?.what_they_do}
+    <div class="card">
+      <h3>What They Do</h3>
+      <p style="color:var(--muted); line-height:1.6;">{entity.metrics.what_they_do}</p>
+    </div>
+  {/if}
   {#if entity.description}
     <div class="card">
       <h3>Why it matters to AI</h3>
-      <p style="color:var(--muted); line-height:1.6;">
-        {entity.name} operates within the AI industrial ecosystem across
-        {entity.categories.map((c) => c.replace(/_/g, " ")).join(", ")}. Its role sits
-        {incoming.length > 0 ? ` downstream of ${incoming.length} entities that depend on it` : ""}
-        {outgoing.length > 0 ? ` and upstream of ${outgoing.length} dependencies` : ""}.
-      </p>
+      {#if entity.metrics?.why_matters}
+        <p style="color:var(--muted); line-height:1.6;">{entity.metrics.why_matters}</p>
+      {:else}
+        <p style="color:var(--muted); line-height:1.6;">
+          {entity.name} operates within the AI industrial ecosystem across
+          {entity.categories.map((c) => c.replace(/_/g, " ")).join(", ")}. Its role sits
+          {incoming.length > 0 ? ` downstream of ${incoming.length} entities that depend on it` : ""}
+          {outgoing.length > 0 ? ` and upstream of ${outgoing.length} dependencies` : ""}.
+        </p>
+      {/if}
     </div>
   {/if}
 

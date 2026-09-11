@@ -40,6 +40,51 @@
     </div>
 
     <div class="card">
+      <h3>API Keys ({data.keys.length})</h3>
+      <p class="meta">Tiered agent credentials (<code>ak_…</code>). Approve/reject stays admin-only; agents never need the master key.</p>
+      {#if form?.newKey}
+        <div class="card" style="border-color:var(--green); margin:0 0 12px;">
+          <div><strong>{form.newKey.name}</strong> — copy now, it is never shown again:</div>
+          <pre style="margin-top:8px; background:#000; padding:12px; border-radius:8px; overflow:auto; font-size:12px;">{form.newKey.key}</pre>
+        </div>
+      {/if}
+      {#if form?.revoked}
+        <p class="meta">Revoked key {form.revoked}.</p>
+      {/if}
+      {#each data.keys as k}
+        <div class="rel">
+          <span><strong>{k.name}</strong> · {(k.permissions ?? []).join(", ")} · {k.rateLimit}/h</span>
+          <span class="meta">{k.createdAt?.slice(0, 10) ?? ""}</span>
+          <form method="POST" action="?/revokeKey" on:submit={(e) => !confirm(`Revoke key "${k.name}"?`) && e.preventDefault()} style="margin-left:auto;">
+            <input type="hidden" name="id" value={k.id} /><button class="btn reject">Revoke</button>
+          </form>
+        </div>
+      {:else}
+        <p style="color:var(--muted);">No agent keys issued yet.</p>
+      {/each}
+      <form method="POST" action="?/issueKey" style="display:flex; gap:10px; margin-top:12px; flex-wrap:wrap;">
+        <input
+          name="name"
+          placeholder="Key name (e.g. research-bot)"
+          required
+          style="flex:2; min-width:160px; background:var(--surface-2); border:1px solid var(--border); color:var(--text); padding:12px 14px; border-radius:10px;"
+        />
+        <input
+          name="rateLimit"
+          type="number"
+          value="1000"
+          min="1"
+          max="100000"
+          title="Hourly request budget"
+          style="flex:1; min-width:90px; background:var(--surface-2); border:1px solid var(--border); color:var(--text); padding:12px 14px; border-radius:10px;"
+        />
+        <label class="meta" style="display:flex; align-items:center; gap:4px;"><input type="checkbox" name="permissions" value="research" checked /> research</label>
+        <label class="meta" style="display:flex; align-items:center; gap:4px;"><input type="checkbox" name="permissions" value="propose" /> propose</label>
+        <button style="background:var(--accent); color:#fff; border:none; padding:0 22px; border-radius:10px; font-weight:600; cursor:pointer;">Issue key</button>
+      </form>
+    </div>
+
+    <div class="card">
       <h3>Agent Runs ({data.runs.length})</h3>
       {#each data.runs.slice(0, 20) as r}
         <div class="rel">

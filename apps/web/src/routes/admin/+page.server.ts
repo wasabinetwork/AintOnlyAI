@@ -47,6 +47,7 @@ export const load: PageServerLoad = async ({ platform }) => {
     ),
   ]);
   const all = await safe<{ results: any[] }>("/api/v1/proposals", { results: [] });
+  const keys = await safe<{ results: any[] }>("/api/v1/keys", { results: [] });
   return {
     pending: proposals.results ?? [],
     all: all.results ?? [],
@@ -54,6 +55,7 @@ export const load: PageServerLoad = async ({ platform }) => {
     status,
     apiError,
     apiBase: API,
+    keys: keys.results ?? [],
   };
 };
 
@@ -73,6 +75,35 @@ export const actions: Actions = {
     if (!id) return fail(400, { error: "missing id" });
     await api(API, KEY, `/api/v1/proposals/${id}/reject`, { method: "POST" }).catch(() => {});
     return { ok: true, id };
+  },
+  issueKey: async ({ request, platform }) => {
+    const { API, KEY } = config(platform);
+    const f = await request.formData();
+    const name = f.get("name")?.toString();
+    if (!name) return fail(400, { error: "missing name" });
+    const permissions = f.getAll("permissions").map(String).filter((p) => ["read", "research", "propose"].includes(p));
+    const rateLimit = Math.min(Math.max(Number(f.get("rateLimit") ?? 1000) || 1000, 1), 100000);
+    try {
+      const created = await api(API, KEY, "/api/v1/keys", {
+        method: "POST",
+        body: JSON.stringify({ name, permissions: permissions.length ? permissions : ["read"], rateLimit }),
+      });
+      return { newKey: created };
+    } catch (e) {
+      return fail(500, { error: e instanceof Error ? e.message : "issue failed" });
+    }
+  },
+  revokeKey: async ({ request, platform }) => {
+    const { API, KEY } = config(platform);
+    const f = await request.formData();
+    const id = f.get("id")?.toString();
+    if (!id) return fail(400, { error: "missing id" });
+    try {
+      await api(API, KEY, `/api/v1/keys/${id}`, { method: "DELETE" });
+      return { revoked: id };
+    } catch (e) {
+      return fail(500, { error: e instanceof Error ? e.message : "revoke failed" });
+    }
   },
   research: async ({ request, platform }) => {
     const { API, KEY } = config(platform);
