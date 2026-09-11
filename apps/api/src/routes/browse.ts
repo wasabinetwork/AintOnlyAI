@@ -134,6 +134,111 @@ browseRouter.get("/queues", async (c) => {
   });
 });
 
+// GET /api/v1/metrics — product metrics (PRD §39) + North Star (§40).
+// Definitions live in the `definitions` block of the response. Automation is
+// an estimate (no origin column exists yet); verified-relationships is null
+// for the same reason — both stated, never faked.
+browseRouter.get("/metrics", async (c) => {
+  const period = Math.min(Math.max(Number(c.req.query("period") ?? 30) || 30, 1), 365);
+  const one = async <T>(s: ReturnType<typeof sql>): Promise<T> => {
+    const r = (await db.execute(s)) as any;
+    const rows = (r.rows ?? r) as T[];
+    return rows[0];
+  };
+  const ent = await one<{ total: string; researched: string; avg_conf: string }>(
+    sql`SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE description <> '')::int AS researched, COALESCE(AVG(confidence), 0)::float AS avg_conf FROM entities`,
+  );
+  const rel = await one<{ total: string }>(
+    sql`SELECT COUNT(*)::int AS total FROM relationships`,
+  );
+  const orph = await one<{ count: string }>(
+    sql`SELECT COUNT(*)::int AS count FROM entities e WHERE NOT EXISTS (SELECT 1 FROM relationships r WHERE r.subject_id = e.id OR r.object_id = e.id)`,
+  );
+  const fresh = await one<{ count: string }>(
+    sql`SELECT COUNT(*)::int AS count FROM entities WHERE last_researched_at > NOW() - (${period}::int * INTERVAL '1 day')`,
+  );
+  const clm = await one<{ total: string; sourced: string; verified: string; avg_conf: string }>(
+    sql`SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE jsonb_array_length(source_ids) > 0)::int AS sourced, COUNT(*) FILTER (WHERE verified = true)::int AS verified, COALESCE(AVG(confidence), 0)::float AS avg_conf FROM claims`,
+  );
+  const relSrc = await one<{ count: string }>(
+    sql`SELECT COUNT(*)::int AS count FROM relationships WHERE jsonb_array_length(source_ids) > 0`,
+  );
+  const rev = await db.execute(
+    sql`SELECT status, COUNT(*)::int AS count FROM proposals GROUP BY status`,
+  );
+  const revRows = ((rev as any).rows ?? rev) as { status: string; count: number }[];
+  const byStatus: Record<string, number> = {};
+  for (const r of revRows) byStatus[r.status] = Number(r.count);
+  const reviewed = (byStatus["published"] ?? 0) + (byStatus["rejected"] ?? 0);
+  const totalProps = Object.values(byStatus).reduce((a, b) => a + b, 0);
+  const agentAdded = await one<{ count: string }>(
+    sql`SELECT COUNT(*)::int AS count FROM entities WHERE confidence < 0.8`,
+  );
+  const disc = async (table: string) => {
+    const r = (await db.execute(
+      sql`SELECT to_char(created_at, 'YYYY-MM') AS month, COUNT(*)::int AS count FROM ${sql.raw(table)} GROUP BY 1 ORDER BY 1`,
+    )) as any;
+    return (r.rows ?? r) as { month: string; count: number }[];
+  };
+  const total = Number(ent.total);
+  const freshCount = Number(fresh.count);
+  const verifiedClaims = Number(clm.verified);
+  const relTotal = Number(rel.total);
+  const freshFrac = total ? freshCount / total : 0;
+  return c.json({
+    generated_at: new Date().toISOString(),
+    period_days: period,
+    coverage: {
+      total,
+      researched: Number(ent.researched),
+      pct: total ? Number(ent.researched) / total : 0,
+    },
+    connectivity: {
+      avg_relationships: total ? relTotal / total : 0,
+      relationships: relTotal,
+      orphans: Number(orph.count),
+    },
+    freshness: { in_target: freshCount, pct: freshFrac },
+    evidence: {
+      claims_pct: Number(clm.total) ? Number(clm.sourced) / Number(clm.total) : 0,
+      claims_sourced: Number(clm.sourced),
+      relationships_pct: relTotal ? Number(relSrc.count) / relTotal : 0,
+    },
+    confidence: { entities_avg: Number(ent.avg_conf), claims_avg: Number(clm.avg_conf) },
+    review: {
+      published: byStatus["published"] ?? 0,
+      rejected: byStatus["rejected"] ?? 0,
+      pending: byStatus["pending"] ?? 0,
+      pct_reviewed: totalProps ? reviewed / totalProps : 0,
+    },
+    discovery: {
+      entities_by_month: await disc("entities"),
+      relationships_by_month: await disc("relationships"),
+    },
+    estimates: {
+      automation_pct: total ? Number(agentAdded.count) / total : 0,
+      automation_methodology:
+        "No origin column exists; estimated as share of entities with confidence < 0.8 (seed baseline clusters ≥ 0.8).",
+      verified_relationships: null,
+      verified_relationships_note:
+        "Relationships carry no verified flag yet (schema gap); count is reported as null rather than estimated.",
+    },
+    north_star: {
+      entities: total,
+      verified_claims: verifiedClaims,
+      relationships: relTotal,
+      freshness_frac: freshFrac,
+      composite: total * verifiedClaims * relTotal * freshFrac,
+    },
+    definitions: {
+      researched: "entity has a non-empty description",
+      relevant: "n/a (not separately tracked; categorized entities power discovery surfaces)",
+      target_period: `last_researched_at within the last ${period} days (PRD leaves the period undefined)`,
+      verified_relationship: "undefined in PRD; unimplemented pending schema",
+    },
+  });
+});
+
 // GET /api/v1/change-events — field-level change history (PRD §24)
 browseRouter.get("/change-events", async (c) => {
   const limit = Math.min(Number(c.req.query("limit") ?? 50), 200);

@@ -50,9 +50,25 @@ Base path: `/api/v1`. Protected routes require header `x-api-key: <ADMIN_API_KEY
 |--------|------|-------|
 | POST | `/media` | Multipart upload to R2 (returns 501 if R2 unconfigured). |
 
+## Product metrics (PRD §39–40, public)
+| Method | Path | Notes |
+|--------|------|-------|
+| GET | `/browse/metrics?period=30` | Coverage, connectivity, freshness, evidence, confidence, review, discovery buckets, automation estimate, North Star. Rendered at `/metrics`. |
+| GET | `/browse/queues` | Operational research queues (stale, low-confidence, orphans, unverified). |
+| GET | `/browse/change-events` | Field-level change history. |
+
+Definitions: researched = non-empty description; target period defaults to 30d
+(`?period=` overrides); automation is estimated as the share of entities with
+confidence < 0.8 (no origin column exists yet — see response `methodology`);
+verified-relationships are reported as `null` (relationships carry no verified
+flag yet — schema gap, not estimated). North Star composite = entities ×
+verified claims × relationships × freshness fraction. Nothing auto-publishes:
+review counts reflect the human gate.
+
 ## Example
 ```bash
 curl https://api.aintonlyai.world/api/v1/graph/nvidia
+curl https://api.aintonlyai.world/api/v1/browse/metrics
 curl -H "x-api-key: $ADMIN_API_KEY" \
   -X POST https://api.aintonlyai.world/api/v1/agents/research \
   -H 'content-type: application/json' -d '{"name":"Coherent"}'

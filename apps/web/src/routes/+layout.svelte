@@ -54,6 +54,7 @@
       <div class="footer-heading">Explore</div>
       <a href="/search">Explore</a>
       <a href="/directory">Directory</a>
+      <a href="/metrics">Metrics</a>
       <a href={`${API_BASE}/api/v1`} target="_blank" rel="noreferrer">API</a>
     </div>
     <div>
