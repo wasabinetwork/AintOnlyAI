@@ -1,5 +1,5 @@
 import type { RequestHandler } from "./$types";
-import { json, error } from "@sveltejs/kit";
+import { json } from "@sveltejs/kit";
 import { apiGet } from "$lib/api";
 import type { Entity } from "@aintonlyai/shared";
 
@@ -9,6 +9,8 @@ export const GET: RequestHandler = async ({ params, fetch }) => {
     const entity = await apiGet<Entity>(`/api/v1/entities/${slug}`, fetch);
     return json(entity);
   } catch {
-    throw error(404, "Entity not found");
+    // Return (don't throw): lets us set no-store so browsers never cache
+    // a transient 404 served during a deploy window.
+    return json({ message: "Entity not found" }, { status: 404, headers: { "cache-control": "no-store" } });
   }
 };

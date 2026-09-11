@@ -14,7 +14,9 @@ function parseList(c: any) {
   const q = c.req.query("q");
   const limit = Math.min(Number(c.req.query("limit") ?? 50), 200);
   const offset = Number(c.req.query("offset") ?? 0);
-  const sort = c.req.query("sort") === "connections" ? "connections" : "recent";
+  const rawSort = c.req.query("sort");
+  const sort =
+    rawSort === "connections" ? "connections" : rawSort === "created" ? "created" : "recent";
   return { type, category, q, limit, offset, sort };
 }
 
@@ -40,7 +42,9 @@ async function listEntities(c: any, forcedType?: string) {
       // puts NULLs first on DESC by default).
       sort === "connections"
         ? sql`${entities.aiAdjacencyScore} DESC NULLS LAST`
-        : desc(entities.updatedAt),
+        : sort === "created"
+          ? desc(entities.createdAt)
+          : desc(entities.updatedAt),
     )
     .limit(limit)
     .offset(offset);

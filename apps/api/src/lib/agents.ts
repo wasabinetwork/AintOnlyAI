@@ -63,7 +63,7 @@ ${provider !== "none" ? `Use the sources below (prefer statements you can tie to
 
 Return JSON:
 {
-  "entity": { "name","type" (one of: company, research_lab, project, technology, product, university, dataset, paper, github_repository, facility, data_center, energy_project, semiconductor, hardware_component, fund, organization, standard, person), "description", "website", "country", "founded" (number or null), "categories" (array of: compute, semiconductors, memory, networking, optical_infrastructure, data_centers, energy, ai_infrastructure_software, research_labs, open_source), "ticker" (or null) },
+  "entity": { "name","type" (one of: company, research_lab, project, technology, product, university, dataset, paper, github_repository, facility, data_center, energy_project, semiconductor, hardware_component, fund, organization, standard, person), "description", "website", "country", "founded" (number or null), "categories" (array of: compute, semiconductors, memory, networking, optics, data_centers, energy, ai_infrastructure_software, research, open_source, robotics), "ticker" (or null) },
   "relationships": [ { "predicate" (SUPPLIES|USES|DEPENDS_ON|COMPETES_WITH|PARTNERS_WITH|OWNS|OPERATES|DEVELOPS|MANUFACTURES|INVESTS_IN|ACQUIRED|FUNDED_BY|ENABLES|USED_BY), "target_name", "target_type", "confidence" (0-1) } ],
   "claims": [ { "statement", "predicate" (optional), "target_name" (optional), "confidence" (0-1), "source_url", "source_title" } ]
 }`;

@@ -173,17 +173,18 @@ export interface Proposal {
   reviewed_at: string | null;
 }
 
-// MVP taxonomy categories (PRD §7, §36)
+// MVP taxonomy categories (PRD §7, §36, §38)
 export const MVP_CATEGORIES = [
   "compute",
   "semiconductors",
   "memory",
   "networking",
-  "optical_infrastructure",
+  "optics",
   "data_centers",
   "energy",
   "ai_infrastructure_software",
-  "research_labs",
+  "research",
   "open_source",
+  "robotics",
 ] as const;
 export type MvpCategory = (typeof MVP_CATEGORIES)[number];

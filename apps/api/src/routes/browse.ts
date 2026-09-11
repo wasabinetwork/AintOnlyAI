@@ -80,6 +80,21 @@ browseRouter.get("/sources", async (c) => {
   return c.json({ count: rows.length, results: rows.map(serializeSource) });
 });
 
+// GET /api/v1/category-growth?window=30d — new entities per category inside
+// the window, fastest-growing first (PRD §38 homepage block).
+browseRouter.get("/category-growth", async (c) => {
+  const window = c.req.query("window") ?? "30d";
+  const days = window === "7d" ? 7 : window === "90d" ? 90 : 30;
+  const rows = await db.execute<{ category: string; count: number }>(sql`
+    SELECT value AS category, COUNT(*)::int AS count
+    FROM entities, jsonb_array_elements_text(entities.categories) AS value
+    WHERE entities.created_at > NOW() - (${days}::int * INTERVAL '1 day')
+    GROUP BY value ORDER BY count DESC
+  `);
+  const results = (rows as any).rows ?? rows;
+  return c.json({ window: `${days}d`, count: results.length, results });
+});
+
 // GET /api/v1/queues — research queues driving the monitor (PRD §26)
 browseRouter.get("/queues", async (c) => {
   const sample = Math.min(Number(c.req.query("limit") ?? 10), 50);

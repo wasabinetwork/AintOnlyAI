@@ -23,13 +23,23 @@ const isSourceType = (t: unknown): t is SourceType =>
   typeof t === "string" && (SOURCE_TYPES as readonly string[]).includes(t);
 // Canonical taxonomy: only MVP categories are written to the DB. Unknown
 // values are dropped (the original payload stays intact on the proposal row
-// for reviewer inspection).
+// for reviewer inspection). CATEGORY_ALIASES keeps in-flight proposals that
+// were researched under retired names (optical_infrastructure, research_labs)
+// from losing their categories after the PRD §38 rename.
+const CATEGORY_ALIASES: Record<string, string> = {
+  optical_infrastructure: "optics",
+  research_labs: "research",
+};
 const canonicalCategories = (cats: unknown): string[] =>
   Array.isArray(cats)
-    ? cats.filter(
-        (c): c is string =>
-          typeof c === "string" && (MVP_CATEGORIES as readonly string[]).includes(c),
-      )
+    ? cats
+        .map((c) =>
+          typeof c === "string" ? (CATEGORY_ALIASES[c] ?? c) : undefined,
+        )
+        .filter(
+          (c): c is string =>
+            typeof c === "string" && (MVP_CATEGORIES as readonly string[]).includes(c),
+        )
     : [];
 const isStubRow = (row: { confidence: unknown; description: unknown; categories: unknown }) =>
   Number(row.confidence) < 0.6 &&
