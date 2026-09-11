@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "../db";
 import { proposals, entities, agentRuns } from "../db/schema";
 import { chatJSON, defaultModel } from "./llm";
@@ -208,14 +208,20 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
           0.2 * (sources.length > 0 ? 1 : 0)) *
           100,
       ) / 100;
-    await db
-      .update(proposals)
-      .set({
-        payload: { ...payload, claims: newClaims, verification },
-        reviewTier: tier,
-        confidence: String(conf),
-      })
-      .where(eq(proposals.id, proposalId));
+    // Surgical jsonb_set (not whole-payload rewrite): the scan flow patches
+    // payload.sources/announcement concurrently, and a read-modify-write here
+    // would clobber it. These paths never overlap by construction. All params
+    // explicitly cast (Postgres can't infer jsonb operator param types).
+    await db.execute(sql`
+      UPDATE proposals SET
+        payload = jsonb_set(
+          jsonb_set(payload, '{claims}', (${JSON.stringify(newClaims)}::jsonb)),
+          '{verification}', (${JSON.stringify(verification)}::jsonb)
+        ),
+        review_tier = (${tier}::text),
+        confidence = (${String(conf)}::numeric)
+      WHERE id = (${proposalId}::uuid)
+    `);
     await db
       .update(agentRuns)
       .set({
