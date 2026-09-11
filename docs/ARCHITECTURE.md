@@ -16,10 +16,10 @@ A single Hono app mounted under `/api/v1`:
 ```
 src/
   index.ts            # app wiring, /api/v1 router
-  db/schema.ts        # 10 Drizzle tables
+  db/schema.ts        # 11 Drizzle tables
   db/index.ts         # drizzle() client (DATABASE_URL)
   lib/
-    auth.ts           # x-api-key gate (ADMIN_API_KEY)
+    auth.ts           # master gate (ADMIN_API_KEY) + tiered agent keys/roles/rate limits
     serialize.ts      # entity -> JSON / JSON-LD
     r2.ts             # media upload (graceful 501 if unconfigured)
     events.ts         # change-event emitter
@@ -31,14 +31,16 @@ src/
     entities.ts       # list / type / get / relationships / graph
     browse.ts         # search, categories, relationships, claims, sources
     ingestion.ts      # stub ingestion -> proposal
-    proposals.ts      # list / approve (materialize) / reject
-    agents.ts         # /agents/research, /agents/discover, /agents/status
+    proposals.ts      # list / approve / approve-selected (materialize) / reject
+    agents.ts         # /agents/research, /discover, /monitor, /announcements/scan, /status
+    keys.ts           # agent key issuance / listing / revocation (admin-only)
     webhooks.ts       # inbound webhooks
     media.ts          # media upload
 ```
 
-**Schema (10 tables):** `entities`, `sources`, `claims`, `relationships`, `events`,
-`change_events`, `agent_runs`, `api_keys`, `proposals`, `webhook_subscriptions`.
+**Schema (11 tables):** `entities`, `sources`, `claims`, `relationships`, `events`,
+`change_events`, `agent_runs`, `api_keys`, `proposals`, `webhook_subscriptions`,
+`metric_snapshots`.
 Entity `id` is the slug, so URLs stay clean (`/company/nvidia`).
 
 > Note: entity/relationship/predicate columns use `text` (not Postgres enums) because the
@@ -51,7 +53,7 @@ SSR pages plus machine-readable siblings:
 - `/search` entity explorer
 - `/company/:slug` human page (renders relationships, claims, sources)
 - `/company/:slug.json` raw entity JSON
-- `/company/:slug/ld.json` JSON-LD (`Organization` / `Product` / `Dataset` …)
+- `/company/:slug/ld.json` JSON-LD (currently always typed `Organization`)
 - `/admin` review console (protected by `ADMIN_API_KEY`, server-side)
 
 Build output is `.svelte-kit/cloudflare`, deployed to the Cloudflare Pages project

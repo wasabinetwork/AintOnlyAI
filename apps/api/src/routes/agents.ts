@@ -4,7 +4,7 @@ import { z } from "zod";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { entities } from "../db/schema";
-import { protect } from "../lib/auth";
+import { agentAuth } from "../lib/auth";
 import { runResearch, runDiscovery } from "../lib/agents";
 import { scanAnnouncements } from "../lib/announce";
 import { searchProvider } from "../lib/search";
@@ -15,7 +15,7 @@ const researchSchema = z.object({
   name: z.string().min(1),
 });
 
-agentsRouter.post("/research", protect(), zValidator("json", researchSchema), async (c) => {
+agentsRouter.post("/research", agentAuth("research"), zValidator("json", researchSchema), async (c) => {
   try {
     const { name } = c.req.valid("json");
     const outcome = await runResearch(name);
@@ -29,7 +29,7 @@ const discoverSchema = z.object({
   vertical: z.string().min(1),
 });
 
-agentsRouter.post("/discover", protect(), zValidator("json", discoverSchema), async (c) => {
+agentsRouter.post("/discover", agentAuth("research"), zValidator("json", discoverSchema), async (c) => {
   try {
     const { vertical } = c.req.valid("json");
     const { candidates, runId } = await runDiscovery(vertical);
@@ -44,7 +44,7 @@ agentsRouter.post("/discover", protect(), zValidator("json", discoverSchema), as
 // research → extract → verify chain for each, sequentially. Bounded per call.
 // Called by the Gitea scheduled workflow; each result lands as a pending
 // proposal for human review — the monitor never publishes.
-agentsRouter.post("/monitor", protect(), async (c) => {
+agentsRouter.post("/monitor", agentAuth("research"), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const limit = Math.min(Math.max(Number(body.limit ?? 4) || 4, 1), 10);
   const cands = await db
@@ -72,7 +72,7 @@ agentsRouter.post("/monitor", protect(), async (c) => {
 // proposals. Bounded per call; publishing stays gated (except the narrow
 // Tier-A auto-publish rule, which only fires for verified multi-source
 // announcement proposals).
-agentsRouter.post("/announcements/scan", protect(), async (c) => {
+agentsRouter.post("/announcements/scan", agentAuth("research"), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const limit = Math.min(Math.max(Number(body.limit ?? 3) || 3, 1), 5);
   try {

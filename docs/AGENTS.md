@@ -65,9 +65,9 @@ back to model knowledge (empty results) when neither is configured.
   for fresh infrastructure announcements (bounded, default 3, max 5); NER
   extraction, URL dedupe, then the standard chain per item; announcement
   attached as a `news_article` source. Weekly via `announcements.yml`.
-- `GET  /api/v1/queues` → research queues (`stale`, `low_confidence`,
+- `GET  /api/v1/browse/queues` → research queues (`stale`, `low_confidence`,
   `orphans`, `unverified_claims`) with counts + samples.
-- `GET  /api/v1/change-events` → field-level change history.
+- `GET  /api/v1/browse/change-events` → field-level change history.
 - `GET  /api/v1/agents/status` → current provider/model config.
 
 ## Nightly loop

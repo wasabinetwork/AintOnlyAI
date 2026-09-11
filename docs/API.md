@@ -1,12 +1,30 @@
 # API reference
 
-Base path: `/api/v1`. Protected routes require header `x-api-key: <ADMIN_API_KEY>`.
+Base path: `/api/v1`.
+
+## Authentication
+Send the key as `x-api-key: <KEY>` (or `Authorization: Bearer <KEY>`).
+Two credential kinds exist:
+
+- **Master key** (`ADMIN_API_KEY`, admin tier): unlocks everything, including
+  approve/reject, key management, and the scheduled jobs. Never share it.
+- **Agent keys** (`ak_…`, issued via `POST /keys`): tiered permissions —
+  `read` (default), `research` (research/discover/monitor/announcement-scan),
+  `propose` (adds ingestion + webhook subscription). Each key has an hourly
+  request budget (`rateLimit`, default 1000); over-budget calls get `429`.
+  Unknown keys get `401`, valid keys without the tier get `403`.
+
+| Method | Path | Notes |
+|--------|------|-------|
+| POST | `/keys` | **Admin.** Issue a key: `{name, permissions[], rateLimit}`. Plaintext key shown **once**. |
+| GET | `/keys` | **Admin.** List keys (hashes never leave the server). |
+| DELETE | `/keys/:id` | **Admin.** Revoke immediately (lookups are per-request). |
 
 ## Entities
 | Method | Path | Notes |
 |--------|------|-------|
 | GET | `/entities` | Query: `type`, `category`, `q`, `limit`, `offset`. |
-| GET | `/entities/:type` | Entities filtered by type. |
+| GET | `/companies`, `/projects`, `/technologies`, `/research` | Entities filtered by type. |
 | GET | `/entities/:slug` | Single entity. |
 | GET | `/entities/:slug/relationships` | Incoming + outgoing relationships. |
 | GET | `/graph/:entityId` | Relationship graph (`depth` query, default 3). |
@@ -14,7 +32,7 @@ Base path: `/api/v1`. Protected routes require header `x-api-key: <ADMIN_API_KEY
 ## Browse / search
 | Method | Path | Notes |
 |--------|------|-------|
-| GET | `/browse/search?q=` | Full-text search across entities + claims. |
+| GET | `/browse/search?q=` | Keyword search across entity name/description/categories (entities only). |
 | GET | `/browse/categories` | Categories with counts. |
 | GET | `/browse/relationships` | Relationship list (filter `predicate`, `entity`). |
 | GET | `/browse/claims` | Claims (filter `entity`, `verified`). |

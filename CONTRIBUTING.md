@@ -41,8 +41,10 @@ automatically so no new stubs slip in.
 
 ### Via the API (agents / automation)
 
-All mutation routes are protected by `ADMIN_API_KEY` (sent as
-`x-api-key` or `Authorization: Bearer <key>`).
+Mutations authenticate with `x-api-key` or `Authorization: Bearer <key>` —
+either the master `ADMIN_API_KEY` or an agent key (`ak_…`, tiered
+`read`/`research`/`propose`, issued via `POST /api/v1/keys`). Approval stays
+admin-only. See [API reference](docs/API.md#authentication).
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|

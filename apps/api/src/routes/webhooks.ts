@@ -3,7 +3,7 @@ import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import { db } from "../db";
 import { webhookSubscriptions } from "../db/schema";
-import { protect } from "../lib/auth";
+import { protect, agentAuth } from "../lib/auth";
 
 export const webhooksRouter = new Hono();
 
@@ -13,7 +13,7 @@ const subscribeSchema = z.object({
   secret: z.string().optional().default(""),
 });
 
-webhooksRouter.post("/subscribe", protect(), zValidator("json", subscribeSchema), async (c) => {
+webhooksRouter.post("/subscribe", agentAuth("propose"), zValidator("json", subscribeSchema), async (c) => {
   const body = c.req.valid("json");
   const [row] = await db
     .insert(webhookSubscriptions)

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { db } from "../db";
 import { proposals } from "../db/schema";
 import { emitEvent } from "../lib/events";
-import { protect } from "../lib/auth";
+import { agentAuth } from "../lib/auth";
 import { verifyProposal } from "../lib/verify";
 
 export const ingestionRouter = new Hono();
@@ -21,7 +21,7 @@ const researchSchema = z.object({
   relationships: z.array(z.any()).optional(),
 });
 
-ingestionRouter.post("/research", protect(), zValidator("json", researchSchema), async (c) => {
+ingestionRouter.post("/research", agentAuth("propose"), zValidator("json", researchSchema), async (c) => {
   const body = c.req.valid("json");
   const confidence = (body.findings?.length ?? 0) > 0 ? 0.7 : 0.5;
   const [row] = await db
