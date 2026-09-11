@@ -21,13 +21,14 @@ adminRouter.post("/remediate-taxonomy", protect(), async (c) => {
     ["research_labs", "research"],
   ];
   for (const [oldC, newC] of swaps) {
-    // NOTE: the ? existence operator needs explicit ::text casts, otherwise
-    // Postgres cannot infer the parameter type (error 500).
+    // NOTE: the jsonb ? existence operator cannot take bound parameters
+    // (Postgres can't infer their type → error 500). Use @> containment
+    // instead — the same pattern entities.ts already uses live.
     const r1 = await db.execute(
-      sql`UPDATE entities SET categories = categories - ${oldC} WHERE categories ? (${oldC}::text) AND categories ? (${newC}::text)`,
+      sql`UPDATE entities SET categories = categories - ${oldC} WHERE categories @> to_jsonb(ARRAY[${oldC}]) AND categories @> to_jsonb(ARRAY[${newC}])`,
     );
     const r2 = await db.execute(
-      sql`UPDATE entities SET categories = (categories - ${oldC}) || jsonb_build_array(${newC}) WHERE categories ? (${oldC}::text)`,
+      sql`UPDATE entities SET categories = (categories - ${oldC}) || jsonb_build_array(${newC}) WHERE categories @> to_jsonb(ARRAY[${oldC}])`,
     );
     report[`${oldC}_remapped`] = rowCount(r1) + rowCount(r2);
   }
