@@ -1,7 +1,8 @@
 import { Hono } from "hono";
 import { eq, and, sql, desc } from "drizzle-orm";
 import { db } from "../db";
-import { entities, relationships, claims, sources, changeEvents } from "../db/schema";
+import { entities, relationships, claims, sources, changeEvents, metricSnapshots } from "../db/schema";
+import { protect } from "../lib/auth";
 import {
   serializeSource,
   serializeClaim,
@@ -138,8 +139,13 @@ browseRouter.get("/queues", async (c) => {
 // Definitions live in the `definitions` block of the response. Automation is
 // an estimate (no origin column exists yet); verified-relationships is null
 // for the same reason — both stated, never faked.
-browseRouter.get("/metrics", async (c) => {
-  const period = Math.min(Math.max(Number(c.req.query("period") ?? 30) || 30, 1), 365);
+//
+// North Star comes in two versions: v1 is the literal PRD product
+// (entities × verified_claims × relationships × freshness_frac — note entities
+// algebraically cancels, so v1 is blind to curation); v2 is the stub-proof
+// revision (researched × verified_share × capped orphan-penalized
+// connectivity × SLA freshness). The dashboard leads with v2.
+async function computeMetrics(period: number) {
   const one = async <T>(s: ReturnType<typeof sql>): Promise<T> => {
     const r = (await db.execute(s)) as any;
     const rows = (r.rows ?? r) as T[];
@@ -156,6 +162,11 @@ browseRouter.get("/metrics", async (c) => {
   );
   const fresh = await one<{ count: string }>(
     sql`SELECT COUNT(*)::int AS count FROM entities WHERE last_researched_at > NOW() - (${period}::int * INTERVAL '1 day')`,
+  );
+  // Tier-aware SLA freshness: share of entities meeting their next_research_at
+  // deadline (7/30/90d tiers by AI adjacency, same logic the monitor uses).
+  const sla = await one<{ meeting: string }>(
+    sql`SELECT COUNT(*) FILTER (WHERE next_research_at > NOW())::int AS meeting FROM entities`,
   );
   const clm = await one<{ total: string; sourced: string; verified: string; avg_conf: string }>(
     sql`SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE jsonb_array_length(source_ids) > 0)::int AS sourced, COUNT(*) FILTER (WHERE verified = true)::int AS verified, COALESCE(AVG(confidence), 0)::float AS avg_conf FROM claims`,
@@ -181,27 +192,42 @@ browseRouter.get("/metrics", async (c) => {
     return (r.rows ?? r) as { month: string; count: number }[];
   };
   const total = Number(ent.total);
+  const researched = Number(ent.researched);
   const freshCount = Number(fresh.count);
   const verifiedClaims = Number(clm.verified);
+  const totalClaims = Number(clm.total);
   const relTotal = Number(rel.total);
+  const orphans = Number(orph.count);
   const freshFrac = total ? freshCount / total : 0;
-  return c.json({
+  const slaMeeting = Number(sla.meeting);
+  const slaFrac = total ? slaMeeting / total : 0;
+  // v2: proportion-based (Laplace-smoothed), connectivity capped at 5 and
+  // orphan-penalized, freshness as SLA share. Junk stubs dilute researched
+  // share, verified share, connectivity, and SLA alike — correct incentive.
+  const verifiedShare = (verifiedClaims + 1) / (totalClaims + 2);
+  const connectivityV2 = total
+    ? Math.min(relTotal / total, 5) * (1 - orphans / total)
+    : 0;
+  const compositeV2 = researched * verifiedShare * connectivityV2 * slaFrac;
+  return {
     generated_at: new Date().toISOString(),
     period_days: period,
     coverage: {
       total,
-      researched: Number(ent.researched),
-      pct: total ? Number(ent.researched) / total : 0,
+      researched,
+      pct: total ? researched / total : 0,
     },
     connectivity: {
       avg_relationships: total ? relTotal / total : 0,
       relationships: relTotal,
-      orphans: Number(orph.count),
+      orphans,
     },
     freshness: { in_target: freshCount, pct: freshFrac },
+    freshness_sla: { meeting: slaMeeting, pct: slaFrac },
     evidence: {
-      claims_pct: Number(clm.total) ? Number(clm.sourced) / Number(clm.total) : 0,
+      claims_pct: totalClaims ? Number(clm.sourced) / totalClaims : 0,
       claims_sourced: Number(clm.sourced),
+      total_claims: totalClaims,
       relationships_pct: relTotal ? Number(relSrc.count) / relTotal : 0,
     },
     confidence: { entities_avg: Number(ent.avg_conf), claims_avg: Number(clm.avg_conf) },
@@ -229,13 +255,106 @@ browseRouter.get("/metrics", async (c) => {
       relationships: relTotal,
       freshness_frac: freshFrac,
       composite: total * verifiedClaims * relTotal * freshFrac,
+      researched,
+      verified_share: verifiedShare,
+      connectivity_v2: connectivityV2,
+      sla_frac: slaFrac,
+      composite_v2: compositeV2,
+      formula_v2:
+        "researched × verified_share (Laplace-smoothed) × connectivity capped at 5, orphan-penalized × SLA freshness share",
     },
     definitions: {
       researched: "entity has a non-empty description",
       relevant: "n/a (not separately tracked; categorized entities power discovery surfaces)",
       target_period: `last_researched_at within the last ${period} days (PRD leaves the period undefined)`,
+      freshness_sla: "share of entities meeting their next_research_at deadline (7/30/90d tiers by AI adjacency)",
       verified_relationship: "undefined in PRD; unimplemented pending schema",
     },
+  };
+}
+
+browseRouter.get("/metrics", async (c) => {
+  const period = Math.min(Math.max(Number(c.req.query("period") ?? 30) || 30, 1), 365);
+  return c.json(await computeMetrics(period));
+});
+
+// Metric snapshots table: created on first write (no external migration
+// needed — the API owns its schema here, same as the one-shot remediations).
+async function ensureSnapshotsTable() {
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS metric_snapshots (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      generated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      period_days INTEGER NOT NULL DEFAULT 30,
+      entities INTEGER NOT NULL,
+      researched INTEGER NOT NULL,
+      verified_claims INTEGER NOT NULL,
+      total_claims INTEGER NOT NULL,
+      relationships INTEGER NOT NULL,
+      orphans INTEGER NOT NULL,
+      fresh_count INTEGER NOT NULL,
+      sla_meeting INTEGER NOT NULL,
+      composite_v1 NUMERIC(20,4) NOT NULL,
+      composite_v2 NUMERIC(20,6) NOT NULL
+    )
+  `);
+}
+
+// POST /api/v1/metrics/snapshot (protected) — persist the current metrics for
+// trend history. Called nightly after the monitor run + once manually at deploy.
+browseRouter.post("/metrics/snapshot", protect(), async (c) => {
+  await ensureSnapshotsTable();
+  const period = Math.min(Math.max(Number(c.req.query("period") ?? 30) || 30, 1), 365);
+  const m = await computeMetrics(period);
+  const [row] = await db
+    .insert(metricSnapshots)
+    .values({
+      periodDays: period,
+      entities: m.coverage.total,
+      researched: m.coverage.researched,
+      verifiedClaims: m.north_star.verified_claims,
+      totalClaims: m.evidence.total_claims,
+      relationships: m.north_star.relationships,
+      orphans: m.connectivity.orphans,
+      freshCount: m.freshness.in_target,
+      slaMeeting: m.freshness_sla.meeting,
+      compositeV1: String(m.north_star.composite),
+      compositeV2: String(m.north_star.composite_v2),
+    })
+    .returning({ id: metricSnapshots.id, generatedAt: metricSnapshots.generatedAt });
+  return c.json({ ok: true, id: row.id, generated_at: row.generatedAt }, 201);
+});
+
+// GET /api/v1/metrics/history?days=90 — snapshot trend for the dashboard chart.
+browseRouter.get("/metrics/history", async (c) => {
+  const days = Math.min(Math.max(Number(c.req.query("days") ?? 90) || 90, 1), 365);
+  await ensureSnapshotsTable();
+  const r = (await db.execute(sql`
+    SELECT id, generated_at, period_days, entities, researched, verified_claims,
+      total_claims, relationships, orphans, fresh_count, sla_meeting,
+      composite_v1, composite_v2
+    FROM metric_snapshots
+    WHERE generated_at > NOW() - (${days}::int * INTERVAL '1 day')
+    ORDER BY generated_at ASC
+  `)) as any;
+  const rows = (r.rows ?? r) as any[];
+  return c.json({
+    count: rows.length,
+    results: rows.map((s) => ({
+      id: s.id,
+      generated_at: s.generated_at,
+      period_days: Number(s.period_days),
+      entities: Number(s.entities),
+      researched: Number(s.researched),
+      verified_claims: Number(s.verified_claims),
+      total_claims: Number(s.total_claims),
+      relationships: Number(s.relationships),
+      orphans: Number(s.orphans),
+      fresh_count: Number(s.fresh_count),
+      sla_meeting: Number(s.sla_meeting),
+      composite_v1: Number(s.composite_v1),
+      composite_v2: Number(s.composite_v2),
+    })),
   });
 });
 

@@ -61,8 +61,14 @@ Definitions: researched = non-empty description; target period defaults to 30d
 (`?period=` overrides); automation is estimated as the share of entities with
 confidence < 0.8 (no origin column exists yet — see response `methodology`);
 verified-relationships are reported as `null` (relationships carry no verified
-flag yet — schema gap, not estimated). North Star composite = entities ×
-verified claims × relationships × freshness fraction. Nothing auto-publishes:
+flag yet — schema gap, not estimated). North Star ships two versions: v1 is the
+literal PRD product (entities × verified claims × relationships × freshness
+fraction — note entities algebraically cancels, so v1 rewards size over
+curation); **v2** = researched × Laplace-smoothed verified share × connectivity
+(capped at 5, orphan-penalized) × SLA freshness share (deadlines met), which
+junk stubs dilute instead of inflate. `POST /browse/metrics/snapshot`
+(protected) persists a row for trend history (nightly after the monitor run);
+`GET /browse/metrics/history?days=90` reads it back. Nothing auto-publishes:
 review counts reflect the human gate.
 
 ## Example

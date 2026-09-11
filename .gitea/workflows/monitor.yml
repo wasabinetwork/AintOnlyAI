@@ -17,3 +17,7 @@ jobs:
             -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
             -H "content-type: application/json" \
             -d '{"limit":4}'
+      - name: Snapshot metrics for trend history
+        run: |
+          curl -f --max-time 300 -X POST "https://api.aintonlyai.world/api/v1/browse/metrics/snapshot" \
+            -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}"

@@ -22,15 +22,18 @@
     <p class="sub">Quality of the graph, not page views. Updated live.</p>
 
     <div class="card" style="border-color:var(--accent);">
-      <h3>North Star: Verified AI Infrastructure Knowledge</h3>
+      <h3>North Star: Verified AI Infrastructure Knowledge (v2)</h3>
       <div style="font-size:34px; font-weight:800; color:var(--accent);">
-        {(m.north_star?.composite ?? 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}
+        {(m.north_star?.composite_v2 ?? 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}
       </div>
       <div class="meta">
-        {m.north_star?.entities ?? 0} entities × {m.north_star?.verified_claims ?? 0} verified
-        claims × {m.north_star?.relationships ?? 0} relationships × {pct(
-          m.north_star?.freshness_frac,
-        )} fresh
+        {m.north_star?.researched ?? 0} researched × {((m.north_star?.verified_share ?? 0) * 100).toFixed(1)}%
+        verified share × {(m.north_star?.connectivity_v2 ?? 0).toFixed(2)} connectivity × {pct(
+          m.north_star?.sla_frac,
+        )} SLA-fresh
+      </div>
+      <div class="meta" title="v1 is the literal PRD product; entities cancels out of it, so it rewards size over curation">
+        v1 (raw size product): {(m.north_star?.composite ?? 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}
       </div>
     </div>
 
@@ -90,5 +93,52 @@
     <p class="sub" style="margin-top:16px;">
       Target period: last {m.period_days ?? 30} days · Generated {m.generated_at?.slice(0, 16).replace("T", " ") ?? ""} UTC
     </p>
+    <p class="sub">
+      Methodology: researched = non-empty description · freshness = share meeting
+      next_research_at SLA deadlines (7/30/90d tiers) · verified relationships n/a
+      (schema gap, reported as null not estimated) · automation estimated (no origin
+      column yet).
+    </p>
+  </div>
+</section>
+
+<section class="section" style="padding-top:0;">
+  <div class="container">
+    <h2>North Star trend (v2)</h2>
+    <p class="sub">Nightly snapshots; v2 rewards curation, not volume.</p>
+    {#if (data.history ?? []).length > 1}
+      {@const pts = data.history}
+      {@const maxV = Math.max(1, ...pts.map((p) => p.composite_v2))}
+      {@const minV = Math.min(...pts.map((p) => p.composite_v2), 0)}
+      {@const span = Math.max(maxV - minV, 1e-9)}
+      <svg viewBox="0 0 600 160" style="width:100%; background:var(--surface-2); border-radius:10px;" role="img" aria-label="North Star v2 history">
+        <polyline
+          fill="none"
+          stroke="var(--accent)"
+          stroke-width="2.5"
+          points={pts
+            .map(
+              (p, i) =>
+                `${(i / Math.max(pts.length - 1, 1)) * 580 + 10},${150 - ((p.composite_v2 - minV) / span) * 130}`,
+            )
+            .join(" ")}
+        />
+        {#each pts as p, i}
+          <circle
+            cx={(i / Math.max(pts.length - 1, 1)) * 580 + 10}
+            cy={150 - ((p.composite_v2 - minV) / span) * 130}
+            r="3.5"
+            fill="var(--accent)"
+          >
+            <title>{String(p.generated_at).slice(0, 10)}: {p.composite_v2}</title>
+          </circle>
+        {/each}
+      </svg>
+      <p class="meta">
+        {pts.length} snapshots · v2 now {pts[pts.length - 1].composite_v2} (first {pts[0].composite_v2})
+      </p>
+    {:else}
+      <p class="sub">Trend appears after a few nightly snapshots accumulate.</p>
+    {/if}
   </div>
 </section>

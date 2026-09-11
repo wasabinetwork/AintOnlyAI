@@ -119,6 +119,22 @@ export const events = pgTable(
   (t) => [index("events_type_idx").on(t.type), index("events_entity_idx").on(t.entityId)],
 );
 
+export const metricSnapshots = pgTable("metric_snapshots", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  generatedAt: timestamp("generated_at", { withTimezone: true }).notNull().defaultNow(),
+  periodDays: integer("period_days").notNull().default(30),
+  entities: integer("entities").notNull(),
+  researched: integer("researched").notNull(),
+  verifiedClaims: integer("verified_claims").notNull(),
+  totalClaims: integer("total_claims").notNull(),
+  relationships: integer("relationships").notNull(),
+  orphans: integer("orphans").notNull(),
+  freshCount: integer("fresh_count").notNull(),
+  slaMeeting: integer("sla_meeting").notNull(),
+  compositeV1: numeric("composite_v1", { precision: 20, scale: 4 }).notNull(),
+  compositeV2: numeric("composite_v2", { precision: 20, scale: 6 }).notNull(),
+});
+
 export const changeEvents = pgTable("change_events", {
   id: uuid("id").defaultRandom().primaryKey(),
   entityId: text("entity_id").references(() => entities.id),
@@ -175,3 +191,4 @@ export type ClaimRow = typeof claims.$inferSelect;
 export type RelationshipRow = typeof relationships.$inferSelect;
 export type EventRow = typeof events.$inferSelect;
 export type ProposalRow = typeof proposals.$inferSelect;
+export type MetricSnapshotRow = typeof metricSnapshots.$inferSelect;
