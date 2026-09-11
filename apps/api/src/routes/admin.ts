@@ -21,11 +21,13 @@ adminRouter.post("/remediate-taxonomy", protect(), async (c) => {
     ["research_labs", "research"],
   ];
   for (const [oldC, newC] of swaps) {
+    // NOTE: the ? existence operator needs explicit ::text casts, otherwise
+    // Postgres cannot infer the parameter type (error 500).
     const r1 = await db.execute(
-      sql`UPDATE entities SET categories = categories - ${oldC} WHERE categories ? ${oldC} AND categories ? ${newC}`,
+      sql`UPDATE entities SET categories = categories - ${oldC} WHERE categories ? (${oldC}::text) AND categories ? (${newC}::text)`,
     );
     const r2 = await db.execute(
-      sql`UPDATE entities SET categories = (categories - ${oldC}) || jsonb_build_array(${newC}) WHERE categories ? ${oldC}`,
+      sql`UPDATE entities SET categories = (categories - ${oldC}) || jsonb_build_array(${newC}) WHERE categories ? (${oldC}::text)`,
     );
     report[`${oldC}_remapped`] = rowCount(r1) + rowCount(r2);
   }
