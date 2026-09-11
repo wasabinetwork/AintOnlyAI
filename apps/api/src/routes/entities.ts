@@ -7,6 +7,7 @@ import {
   serializeRelationship,
   serializeClaim,
 } from "../lib/serialize";
+import { PREDICATES } from "@aintonlyai/shared";
 
 function parseList(c: any) {
   const type = c.req.query("type");
@@ -84,27 +85,39 @@ entitiesRouter.get("/:id/claims", async (c) => {
   return c.json({ count: rows.length, results: rows.map(serializeClaim) });
 });
 
-// Graph traversal: BFS up to `depth` following outgoing edges.
+// Graph traversal: BFS up to `depth`. `?dir=outgoing` (default) follows
+// dependents-of-dependents outward; `?dir=incoming` walks reverse (who depends
+// on this entity, transitively — the downstream-of-capex direction);
+// `?dir=both` unions both. `?predicate=` filters to one predicate.
 export async function graphHandler(c: any) {
   const entityId = c.req.param("entityId");
   const depth = Math.min(Number(c.req.query("depth") ?? 3), 6);
-  const rows = await db.execute<{
-    subject_id: string;
-    predicate: string;
-    object_id: string;
-  }>(sql`
-    WITH RECURSIVE g AS (
-      SELECT subject_id, predicate, object_id, 1 AS depth
-      FROM relationships WHERE subject_id = ${entityId}
-      UNION
-      SELECT r.subject_id, r.predicate, r.object_id, g.depth + 1
-      FROM relationships r
-      JOIN g ON r.subject_id = g.object_id
-      WHERE g.depth < ${depth}
-    )
-    SELECT subject_id, predicate, object_id FROM g
-  `);
-  const rawEdges = (rows as any).rows ?? rows;
+  const dirRaw = c.req.query("dir");
+  const dir = dirRaw === "incoming" ? "incoming" : dirRaw === "both" ? "both" : "outgoing";
+  const rawPred = c.req.query("predicate");
+  const predicate =
+    typeof rawPred === "string" && (PREDICATES as readonly string[]).includes(rawPred)
+      ? rawPred
+      : null;
+  type Edge = { subject_id: string; predicate: string; object_id: string };
+  const run = async (incoming: boolean) => {
+    const base = incoming
+      ? sql`SELECT subject_id, predicate, object_id, 1 AS depth FROM relationships WHERE object_id = ${entityId}`
+      : sql`SELECT subject_id, predicate, object_id, 1 AS depth FROM relationships WHERE subject_id = ${entityId}`;
+    const step = incoming
+      ? sql`SELECT r.subject_id, r.predicate, r.object_id, g.depth + 1 FROM relationships r JOIN g ON r.object_id = g.subject_id WHERE g.depth < ${depth}`
+      : sql`SELECT r.subject_id, r.predicate, r.object_id, g.depth + 1 FROM relationships r JOIN g ON r.subject_id = g.object_id WHERE g.depth < ${depth}`;
+    const rows = await db.execute<Edge>(sql`
+      WITH RECURSIVE g AS (${base} UNION ${step})
+      SELECT subject_id, predicate, object_id FROM g
+    `);
+    return ((rows as any).rows ?? rows) as Edge[];
+  };
+  const collected: Edge[] =
+    dir === "both"
+      ? [...(await run(false)), ...(await run(true))]
+      : await run(dir === "incoming");
+  const rawEdges = predicate ? collected.filter((e) => e.predicate === predicate) : collected;
   // Dedupe by triple: the table has no unique constraint on
   // (subject, predicate, object), so the same edge can exist twice.
   const seen = new Set<string>();

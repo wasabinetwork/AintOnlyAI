@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { eq, and, sql, desc } from "drizzle-orm";
 import { db } from "../db";
-import { entities, relationships, claims, sources, changeEvents, metricSnapshots } from "../db/schema";
+import { entities, relationships, claims, sources, changeEvents, metricSnapshots, events } from "../db/schema";
 import { protect } from "../lib/auth";
 import {
   serializeSource,
@@ -94,6 +94,92 @@ browseRouter.get("/category-growth", async (c) => {
   `);
   const results = (rows as any).rows ?? rows;
   return c.json({ window: `${days}d`, count: results.length, results });
+});
+
+// GET /api/v1/browse/criticality — heuristic bottleneck surface (PRD §20 v1).
+// Derived, not modeled: dependents (×2) + supplied customers (×1) +
+// verified claims (×3). Formula shipped in the response; see docs/API.md.
+browseRouter.get("/criticality", async (c) => {
+  const limit = Math.min(Number(c.req.query("limit") ?? 20), 100);
+  const r = (await db.execute(sql`
+    SELECT e.id, e.slug, e.name, e.type,
+      COUNT(DISTINCT CASE WHEN r.predicate IN ('DEPENDS_ON','USES') AND r.object_id = e.id THEN r.subject_id END)::int AS dependents,
+      COUNT(DISTINCT CASE WHEN r.predicate = 'SUPPLIES' AND r.subject_id = e.id THEN r.object_id END)::int AS customers,
+      COUNT(DISTINCT CASE WHEN cl.verified = true AND cl.subject_entity_id = e.id THEN cl.id END)::int AS verified_claims
+    FROM entities e
+    LEFT JOIN relationships r ON (r.object_id = e.id OR r.subject_id = e.id)
+    LEFT JOIN claims cl ON cl.subject_entity_id = e.id
+    GROUP BY e.id
+  `)) as any;
+  const rows = (r.rows ?? r) as {
+    id: string;
+    slug: string;
+    name: string;
+    type: string;
+    dependents: number;
+    customers: number;
+    verified_claims: number;
+  }[];
+  const scored = rows
+    .map((e) => ({
+      ...e,
+      dependents: Number(e.dependents),
+      customers: Number(e.customers),
+      verified_claims: Number(e.verified_claims),
+      criticality:
+        Number(e.dependents) * 2 + Number(e.customers) + Number(e.verified_claims) * 3,
+    }))
+    .sort((a, b) => b.criticality - a.criticality)
+    .slice(0, limit);
+  return c.json({
+    formula: "dependents×2 + supplied_customers×1 + verified_claims×3 (heuristic v1, not a modeled score)",
+    count: scored.length,
+    results: scored,
+  });
+});
+
+// GET /api/v1/browse/events?format=rss|json — public event feed (open
+// alternative to gated webhooks): recent graph/research events.
+browseRouter.get("/events", async (c) => {
+  const format = c.req.query("format") ?? "rss";
+  const limit = Math.min(Number(c.req.query("limit") ?? 50), 200);
+  const rows = await db
+    .select()
+    .from(events)
+    .orderBy(desc(events.createdAt))
+    .limit(limit);
+  const items = rows.map((e) => ({
+    id: e.id,
+    type: e.type,
+    entity_id: e.entityId,
+    payload: e.payload,
+    created_at: e.createdAt,
+  }));
+  if (format === "json") return c.json({ count: items.length, results: items });
+  const esc = (s: string) =>
+    String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+  const titleOf = (e: (typeof items)[number]) =>
+    e.entity_id ? `${e.type}: ${e.entity_id}` : e.type;
+  const linkOf = (e: (typeof items)[number]) =>
+    e.entity_id
+      ? `https://aintonlyai.world/company/${e.entity_id}`
+      : "https://aintonlyai.world/";
+  const rss = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<rss version="2.0"><channel>',
+    "<title>AintOnlyAI graph events</title>",
+    "<link>https://aintonlyai.world/</link>",
+    "<description>Entity, claim, relationship, research and verification events from the AI-era knowledge graph.</description>",
+    ...items.map(
+      (e) => `<item><title>${esc(titleOf(e))}</title><link>${esc(linkOf(e))}</link><guid>${esc(e.id)}</guid><pubDate>${new Date(e.created_at).toUTCString()}</pubDate></item>`,
+    ),
+    "</channel></rss>",
+  ].join("\n");
+  c.header("content-type", "application/rss+xml");
+  return c.text(rss);
 });
 
 // GET /api/v1/queues — research queues driving the monitor (PRD §26)

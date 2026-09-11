@@ -37,6 +37,8 @@ Two credential kinds exist:
 | GET | `/browse/relationships` | Relationship list (filter `predicate`, `entity`). |
 | GET | `/browse/claims` | Claims (filter `entity`, `verified`). |
 | GET | `/browse/sources` | Sources. |
+| GET | `/browse/criticality` | Heuristic bottleneck ranking (dependents×2 + customers + verified×3). |
+| GET | `/browse/events` | Public event feed (`?format=rss` default, or `json`). |
 
 ## Ingestion
 | Method | Path | Notes |
@@ -72,6 +74,12 @@ Two credential kinds exist:
 |--------|------|-------|
 | POST | `/media` | **Admin.** Multipart upload to R2 (returns 501 if R2 unconfigured). |
 | GET | `/media/url` | Public read URL helper. |
+
+## Open dataset (PRD §5.6/§41, public reads)
+| Method | Path | Notes |
+|--------|------|-------|
+| GET | `/export?format=jsonl` | Full dump (`jsonl` default, also `csv`/`json`). Nightly snapshot in R2 (`dumps/aintonlyai-YYYY-MM-DD.jsonl`). |
+| POST | `/export/dump` | **Admin.** Upload the current full dump to R2 now. |
 
 ## Product metrics (PRD §39–40, public reads)
 | Method | Path | Notes |

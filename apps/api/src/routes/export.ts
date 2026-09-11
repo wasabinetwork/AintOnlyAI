@@ -1,0 +1,98 @@
+import { Hono } from "hono";
+import { db } from "../db";
+import { entities, relationships, claims, sources } from "../db/schema";
+import { protect } from "../lib/auth";
+import { r2Enabled, r2, publicUrl, uploadBuffer } from "../lib/r2";
+import { serializeEntity, serializeRelationship, serializeClaim, serializeSource } from "../lib/serialize";
+
+export const exportRouter = new Hono();
+
+async function fullDump() {
+  const [e, r, cl, s] = await Promise.all([
+    db.select().from(entities),
+    db.select().from(relationships),
+    db.select().from(claims),
+    db.select().from(sources),
+  ]);
+  return {
+    entities: e.map(serializeEntity),
+    relationships: r.map(serializeRelationship),
+    claims: cl.map(serializeClaim),
+    sources: s.map(serializeSource),
+  };
+}
+
+function csvCell(v: unknown): string {
+  const s = Array.isArray(v) ? v.join("|") : String(v ?? "");
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
+// GET /api/v1/export?format=jsonl|csv|json — full open dataset dump (PRD §5.6).
+// Public read; the DB is small enough to serve whole (paginated internally).
+exportRouter.get("/", async (c) => {
+  const format = c.req.query("format") ?? "jsonl";
+  const dump = await fullDump();
+  if (format === "json") {
+    return c.json({ ...dump, exported_at: new Date().toISOString() });
+  }
+  if (format === "csv") {
+    const entCols = ["id", "type", "name", "slug", "description", "website", "country", "categories", "confidence", "ai_adjacency_score"];
+    const lines = [
+      "table," + entCols.join(","),
+      ...dump.entities.map((e: any) => "entities," + entCols.map((k) => csvCell(e[k])).join(",")),
+      "table,id,subject,predicate,object,confidence",
+      ...dump.relationships.map((r: any) =>
+        ["relationships", r.id, r.subject_id, r.predicate, r.object_id, r.confidence].map(csvCell).join(","),
+      ),
+      "table,id,subject,predicate,statement,confidence,verified,sources",
+      ...dump.claims.map((cl: any) =>
+        ["claims", cl.id, cl.subject_entity_id, cl.predicate, cl.statement, cl.confidence, cl.verified, cl.source_ids].map(csvCell).join(","),
+      ),
+    ];
+    c.header("content-type", "text/csv");
+    c.header("content-disposition", "attachment; filename=aintonlyai.csv");
+    return c.text(lines.join("\n"));
+  }
+  // jsonl default: one {"_table":..., ...row} record per line.
+  const lines: string[] = [];
+  const push = (table: string, rows: any[]) => {
+    for (const row of rows) lines.push(JSON.stringify({ _table: table, ...row }));
+  };
+  push("entities", dump.entities);
+  push("relationships", dump.relationships);
+  push("claims", dump.claims);
+  push("sources", dump.sources);
+  c.header("content-type", "application/x-ndjson");
+  c.header("content-disposition", "attachment; filename=aintonlyai.jsonl");
+  return c.text(lines.join("\n"));
+});
+
+// POST /api/v1/export/dump (protected) — nightly full-dump upload to R2.
+exportRouter.post("/dump", protect(), async (c) => {
+  if (!r2Enabled || !r2) {
+    return c.json({ ok: false, reason: "r2 unconfigured" }, 501);
+  }
+  const dump = await fullDump();
+  const lines: string[] = [];
+  const push = (table: string, rows: any[]) => {
+    for (const row of rows) lines.push(JSON.stringify({ _table: table, ...row }));
+  };
+  push("entities", dump.entities);
+  push("relationships", dump.relationships);
+  push("claims", dump.claims);
+  push("sources", dump.sources);
+  const day = new Date().toISOString().slice(0, 10);
+  const key = `dumps/aintonlyai-${day}.jsonl`;
+  await uploadBuffer(key, Buffer.from(lines.join("\n")), "application/x-ndjson");
+  return c.json({
+    ok: true,
+    key,
+    url: publicUrl(key),
+    counts: {
+      entities: dump.entities.length,
+      relationships: dump.relationships.length,
+      claims: dump.claims.length,
+      sources: dump.sources.length,
+    },
+  });
+});
