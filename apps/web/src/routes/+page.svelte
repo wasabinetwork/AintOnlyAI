@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { PageData } from "./$types";
+  import { entityUrl } from "$lib/api";
 
   export let data: PageData;
 
@@ -53,7 +54,7 @@
       <p class="sub">Entities with the highest AI adjacency score.</p>
       <div class="entity-list">
         {#each data.connected as e}
-          <a class="entity-row" href={`/company/${e.slug}`}>
+          <a class="entity-row" href={entityUrl(e)}>
             <div>
               <div>{e.name}</div>
               <div class="meta">{e.type.replace(/_/g, " ")} · {e.categories
@@ -73,7 +74,7 @@
       <p class="sub">Newly added and recently updated entities.</p>
       <div class="entity-list">
         {#each data.recent as e}
-          <a class="entity-row" href={`/company/${e.slug}`}>
+          <a class="entity-row" href={entityUrl(e)}>
             <div>
               <div>{e.name}</div>
               <div class="meta">{e.country}</div>
@@ -112,7 +113,7 @@
       <p class="sub">Recently indexed papers and research.</p>
       <div class="entity-list">
         {#each data.papers as e}
-          <a class="entity-row" href={`/company/${e.slug}`}>
+          <a class="entity-row" href={entityUrl(e)}>
             <div>
               <div>{e.name}</div>
               <div class="meta">{e.type.replace(/_/g, " ")}</div>
@@ -129,7 +130,7 @@
       <p class="sub">Fresh to the graph, most recent first.</p>
       <div class="entity-list">
         {#each data.discovered as e}
-          <a class="entity-row" href={`/company/${e.slug}`}>
+          <a class="entity-row" href={entityUrl(e)}>
             <div>
               <div>{e.name}</div>
               <div class="meta">{e.type.replace(/_/g, " ")} · {e.country}</div>

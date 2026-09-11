@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { PageData } from "./$types";
+  import { entityUrl } from "$lib/api";
 
   export let data: PageData;
 
@@ -27,7 +28,7 @@
 
     <div class="entity-list">
       {#each data.results as e}
-        <a class="entity-row" href={`/company/${e.slug}`}>
+        <a class="entity-row" href={entityUrl(e)}>
           <div>
             <div>{e.name}{e.ticker ? ` (${e.ticker})` : ""}</div>
             <div class="meta">{e.type.replace(/_/g, " ")} · {e.country}</div>

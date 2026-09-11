@@ -9,3 +9,9 @@ export async function apiGet<T>(path: string, fetchFn: typeof fetch): Promise<T>
   }
   return (await res.json()) as T;
 }
+
+// Canonical entity URL: /{type}/{slug}. Single source of truth for every
+// link builder — never hardcode /company/ again.
+export function entityUrl(e: { type: string; slug: string }): string {
+  return `/${e.type}/${e.slug}`;
+}

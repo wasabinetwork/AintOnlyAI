@@ -1,8 +1,14 @@
 <script lang="ts">
   import type { PageData } from "./$types";
+  import { entityUrl } from "$lib/api";
 
   export let data: PageData;
   $: entity = data.entity;
+  // Relationship rows carry only endpoint IDs: resolve types through the
+  // loaded graph nodes, falling back to /company/ (which 301s to canonical).
+  $: nodeType = (id: string) =>
+    (data.graph?.nodes ?? []).find((n) => n.id === id)?.type ?? "company";
+  $: relUrl = (id: string) => `/${nodeType(id)}/${id}`;
   $: outgoing = data.relationships.filter((r) => r.subject_id === entity.id);
   $: incoming = data.relationships.filter((r) => r.object_id === entity.id);
   // Ecosystem map (PRD §18): 2-hop neighborhood on a radial layout.
@@ -68,7 +74,7 @@
         {#each outgoing as r}
           <div class="rel">
             <span class="pred">{r.predicate}</span>
-            <a href={`/company/${r.object_id}`}>{r.object_id.replace("ent_", "")}</a>
+            <a href={relUrl(r.object_id)}>{r.object_id.replace("ent_", "")}</a>
             <span style="margin-left:auto; color:var(--muted); font-size:12px;">{Math.round((r.confidence ?? 0) * 100)}%</span>
           </div>
         {/each}
@@ -80,7 +86,7 @@
         <h3>AI Impact Map</h3>
         {#each incoming as r}
           <div class="rel">
-            <a href={`/company/${r.subject_id}`}>{r.subject_id.replace("ent_", "")}</a>
+            <a href={relUrl(r.subject_id)}>{r.subject_id.replace("ent_", "")}</a>
             <span class="pred">{r.predicate}</span>
             <span style="margin-left:auto; color:var(--muted); font-size:12px;">{Math.round((r.confidence ?? 0) * 100)}%</span>
           </div>
@@ -103,13 +109,13 @@
             </line>
           {/if}
         {/each}
-        <a href={`/company/${entity.slug}`}>
+        <a href={entityUrl(entity)}>
           <circle cx="140" cy="140" r="17" fill="var(--accent)" />
           <text x="140" y="144" text-anchor="middle" font-size="9" fill="#fff">{shortName(entity.name)}</text>
         </a>
         {#each mapNodes as n, i}
           {@const p = mapPos(i, mapNodes.length)}
-          <a href={`/company/${n.slug}`}>
+          <a href={entityUrl(n)}>
             <circle cx={p.x} cy={p.y} r="12" fill="var(--surface-2)" stroke="var(--accent)" stroke-width="1.5" />
             <text x={p.x} y={p.y + 3} text-anchor="middle" font-size="7.5" fill="var(--text)">{shortName(n.name)}</text>
             <title>{n.name} ({n.type})</title>
@@ -138,9 +144,9 @@
   <div class="card">
     <h3>Machine-readable</h3>
     <p style="color:var(--muted); font-size:14px;">
-      <a style="color:var(--accent);" href={`/company/${entity.slug}.json`}>{entity.slug}.json</a>
+          <a style="color:var(--accent);" href={`${entityUrl(entity)}.json`}>{entity.slug}.json</a>
       ·
-      <a style="color:var(--accent);" href={`/company/${entity.slug}/ld.json`}>{entity.slug}/ld.json</a>
+          <a style="color:var(--accent);" href={`${entityUrl(entity)}/ld.json`}>{entity.slug}/ld.json</a>
     </p>
   </div>
 </div>
