@@ -27,14 +27,20 @@ Discovery ──▶ Research ──▶ Extraction ──▶ Verification
 - **Extraction** (`extractResearch`): audited stage mapping the packet into
   `entities` / `relationships` / `claims` / `sources`, keyed by slug, plus
   structural metrics — logged as `extraction-agent` / `packet_extraction`.
-- **Verification** (`verifyProposal`, advisory only): runs automatically on every
+- **Verification** (`verifyProposal`, advisory by default): runs automatically on every
   new proposal — source presence + publisher diversity, schema validity,
   graph-overlap check, and an LLM judge scoring each claim against its cited
   sources. Emits `verified` / `needs_review` / `rejected` with per-check notes,
-  sets the display tier (A/B/C), marks supported claims `verified`, and logs
-  `verification-agent` / `proposal_verification` (+ `verification.completed`
-  event). **It never publishes: every proposal still requires human approval in
-  `/admin` (deliberate deviation from PRD §27 auto-publish).**
+  sets the display tier (A/B/C) and a §22-lite proposal confidence, marks
+  supported claims `verified`, and logs `verification-agent` /
+  `proposal_verification` (+ `verification.completed` event).
+- **Narrow Tier-A auto-publish** (PRD §46 step 15, scoped): a proposal publishes
+  itself **iff** verification says `verified` **and** ≥2 independent publishers
+  **and** it is announcement-sourced **and** the selection is closure-clean
+  (no new stubs). The receipt (`auto_publish.at/reason`) is stored on the
+  proposal and shown in `/admin`; auto-published rows stay **revertible**
+  (reject flips them back; graph data stays). Everything else still requires
+  human approval — the §27 blanket auto-publish remains deliberately unbuilt.
 
 ## Provider-agnostic LLM client (`src/lib/llm.ts`)
 Fully env-driven — no provider hardcoded:
@@ -55,6 +61,10 @@ back to model knowledge (empty results) when neither is configured.
 - `POST /api/v1/agents/discover { vertical }` → candidate list (+ `runId`).
 - `POST /api/v1/agents/monitor { limit }` → researches the stalest entities
   (bounded, default 4, max 10); each result is a pending proposal.
+- `POST /api/v1/agents/announcements/scan { limit }` → time-boxed news scan
+  for fresh infrastructure announcements (bounded, default 3, max 5); NER
+  extraction, URL dedupe, then the standard chain per item; announcement
+  attached as a `news_article` source. Weekly via `announcements.yml`.
 - `GET  /api/v1/queues` → research queues (`stale`, `low_confidence`,
   `orphans`, `unverified_claims`) with counts + samples.
 - `GET  /api/v1/change-events` → field-level change history.

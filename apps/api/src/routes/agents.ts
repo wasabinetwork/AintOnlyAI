@@ -6,6 +6,7 @@ import { db } from "../db";
 import { entities } from "../db/schema";
 import { protect } from "../lib/auth";
 import { runResearch, runDiscovery } from "../lib/agents";
+import { scanAnnouncements } from "../lib/announce";
 import { searchProvider } from "../lib/search";
 
 export const agentsRouter = new Hono();
@@ -65,6 +66,21 @@ agentsRouter.post("/monitor", protect(), async (c) => {
     }
   }
   return c.json({ count: proposals.length, limit, proposals, failures }, 200);
+});
+
+// Announcement scan (PRD §46 step 1): fresh infra announcements → pending
+// proposals. Bounded per call; publishing stays gated (except the narrow
+// Tier-A auto-publish rule, which only fires for verified multi-source
+// announcement proposals).
+agentsRouter.post("/announcements/scan", protect(), async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const limit = Math.min(Math.max(Number(body.limit ?? 3) || 3, 1), 5);
+  try {
+    const result = await scanAnnouncements(limit);
+    return c.json({ ...result, status: "scan_complete" }, 200);
+  } catch (err) {
+    return c.json({ error: "scan_failed", detail: String(err) }, 500);
+  }
 });
 
 agentsRouter.get("/status", (c) => {

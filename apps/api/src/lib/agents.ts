@@ -26,6 +26,17 @@ interface ResearchPacket {
     founded?: number | null;
     categories: string[];
     ticker?: string | null;
+    // Facility/site fields (PRD §46 announcement workflow). Asked only when
+    // relevant (facilities, data centers, energy projects); carried through
+    // extraction into metrics and watched for capacity change events.
+    site?: string;
+    city?: string;
+    coordinates?: string;
+    capacity_mw?: number | null;
+    capacity_status?: "announced" | "planned" | "operational" | null;
+    construction_partners?: string[];
+    power_suppliers?: string[];
+    financing?: { amount?: string; round?: string; lenders?: string[] };
   };
   relationships: { predicate: string; target_name: string; target_type: string; confidence: number }[];
   claims: {
@@ -63,7 +74,7 @@ ${provider !== "none" ? `Use the sources below (prefer statements you can tie to
 
 Return JSON:
 {
-  "entity": { "name","type" (one of: company, research_lab, project, technology, product, university, dataset, paper, github_repository, facility, data_center, energy_project, semiconductor, hardware_component, fund, organization, standard, person), "description", "website", "country", "founded" (number or null), "categories" (array of: compute, semiconductors, memory, networking, optics, data_centers, energy, ai_infrastructure_software, research, open_source, robotics, construction, logistics, cooling, materials), "ticker" (or null) },
+  "entity": { "name","type" (one of: company, research_lab, project, technology, product, university, dataset, paper, github_repository, facility, data_center, energy_project, semiconductor, hardware_component, fund, organization, standard, person), "description", "website", "country", "founded" (number or null), "categories" (array of: compute, semiconductors, memory, networking, optics, data_centers, energy, ai_infrastructure_software, research, open_source, robotics, construction, logistics, cooling, materials), "ticker" (or null), plus ONLY for facility/data_center/energy_project/fab subjects: "site", "city", "coordinates", "capacity_mw" (number or null), "capacity_status" (announced|planned|operational or null), "construction_partners" (array), "power_suppliers" (array), "financing" ({amount, round, lenders}) },
   "relationships": [ { "predicate" (SUPPLIES|USES|DEPENDS_ON|COMPETES_WITH|PARTNERS_WITH|OWNS|OPERATES|DEVELOPS|MANUFACTURES|INVESTS_IN|ACQUIRED|FUNDED_BY|ENABLES|USED_BY), "target_name", "target_type", "confidence" (0-1) } ],
   "claims": [ { "statement", "predicate" (optional), "target_name" (optional), "confidence" (0-1), "source_url", "source_title" } ]
 }`;
@@ -111,6 +122,20 @@ export async function extractResearch(packet: ResearchPacket): Promise<Extractio
     const e = packet.entity;
     const mainSlug = slugify(e.name);
 
+    const facilityMetrics: Record<string, unknown> = {};
+    for (const k of [
+      "site",
+      "city",
+      "coordinates",
+      "capacity_mw",
+      "capacity_status",
+      "construction_partners",
+      "power_suppliers",
+      "financing",
+    ] as const) {
+      const v = (e as any)[k];
+      if (v !== undefined && v !== null && v !== "") facilityMetrics[k] = v;
+    }
     const entities: any[] = [
       {
         name: e.name,
@@ -123,6 +148,7 @@ export async function extractResearch(packet: ResearchPacket): Promise<Extractio
         ticker: e.ticker ?? null,
         slug: mainSlug,
         confidence: 0.8,
+        metrics: facilityMetrics,
       },
     ];
     const relationships: any[] = [];

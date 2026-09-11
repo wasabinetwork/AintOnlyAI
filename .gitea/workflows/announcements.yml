@@ -1,0 +1,21 @@
+name: Weekly announcements
+
+# PRD §46 announcement workflow (ingress half): each Monday, scan fresh
+# infrastructure announcements. Every hit lands as a pending proposal for
+# human review — except the narrow Tier-A auto-publish rule (verified +
+# multi-source + announcement-sourced + closure-clean), which publishes with
+# a receipt and stays revertible from /admin.
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+
+jobs:
+  announcements:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Scan announcements (weekly x3)
+        run: |
+          curl -f --max-time 2400 -X POST "https://api.aintonlyai.world/api/v1/agents/announcements/scan" \
+            -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
+            -H "content-type: application/json" \
+            -d '{"limit":3}'

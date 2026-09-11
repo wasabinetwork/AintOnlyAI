@@ -5,6 +5,7 @@ import { proposals, entities, agentRuns } from "../db/schema";
 import { chatJSON, defaultModel } from "./llm";
 import { emitEvent } from "./events";
 import { ENTITY_TYPES, PREDICATES } from "@aintonlyai/shared";
+import { materialize } from "../routes/proposals";
 
 export interface VerifyCheck {
   name: string;
@@ -198,11 +199,21 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
       ranAt: new Date().toISOString(),
       runId,
     };
+    // Confidence, PRD §22-lite: supported share × source depth × diversity.
+    const supportedFrac = claims.length ? supportedCount / claims.length : 0;
+    const conf =
+      Math.round(
+        (0.5 * supportedFrac +
+          0.3 * (Math.min(hosts.size, 4) / 4) +
+          0.2 * (sources.length > 0 ? 1 : 0)) *
+          100,
+      ) / 100;
     await db
       .update(proposals)
       .set({
         payload: { ...payload, claims: newClaims, verification },
         reviewTier: tier,
+        confidence: String(conf),
       })
       .where(eq(proposals.id, proposalId));
     await db
@@ -214,6 +225,15 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
       })
       .where(eq(agentRuns.id, runId));
     await emitEvent("verification.completed", null, { proposal_id: proposalId, verdict });
+
+    // Narrow Tier-A auto-publish (PRD §46 step 15, scoped): verified +
+    // multi-source + announcement-sourced + closure-clean. Never throws —
+    // worst case the proposal stays pending for human review.
+    try {
+      await tryAutoPublish(proposalId);
+    } catch (e) {
+      console.error(`[verify] auto-publish failed for ${proposalId}:`, e);
+    }
 
     return {
       verdict,
@@ -233,5 +253,79 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
       })
       .where(eq(agentRuns.id, runId));
     throw err;
+  }
+}
+
+// Narrow Tier-A auto-publish gate. ALL conditions must hold:
+// 1. proposal still pending, 2. verification verdict === "verified",
+// 3. announcement-sourced (announcement_watch research or press/news source),
+// 4. ≥2 independent publishers, 5. closure-clean (valid types/predicates,
+//    every rel/claim endpoint selected-or-already-in-DB, so no new stubs).
+// Returns the receipt on publish, null otherwise. Never throws.
+export async function tryAutoPublish(
+  proposalId: string,
+): Promise<{ at: string; reason: string } | null> {
+  try {
+    const [row] = await db.select().from(proposals).where(eq(proposals.id, proposalId)).limit(1);
+    if (!row || row.status !== "pending") return null;
+    const payload = (row.payload ?? {}) as any;
+    if (payload?.verification?.verdict !== "verified") return null;
+    const srcs: any[] = payload.sources ?? [];
+    const announced =
+      row.researchType === "announcement_watch" ||
+      srcs.some((s) => ["press_release", "news_article"].includes(s.type));
+    if (!announced) return null;
+    const hosts = new Set(
+      srcs
+        .map((s) => {
+          try {
+            return new URL(s.url).hostname;
+          } catch {
+            return null;
+          }
+        })
+        .filter(Boolean),
+    );
+    if (hosts.size < 2) return null;
+    const ents: any[] = payload.entities ?? [];
+    const rels: any[] = payload.relationships ?? [];
+    const claims: any[] = payload.claims ?? [];
+    if (
+      !ents.every(
+        (e) => typeof e.type === "string" && (ENTITY_TYPES as readonly string[]).includes(e.type),
+      )
+    )
+      return null;
+    if (
+      ![...rels, ...claims].every(
+        (r) =>
+          !r.predicate || (PREDICATES as readonly string[]).includes(r.predicate),
+      )
+    )
+      return null;
+    const selSlugs = new Set(
+      ents.map((e) => e.slug ?? String(e.name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-")),
+    );
+    const existing = await db.select({ slug: entities.slug }).from(entities);
+    const known = new Set([...existing.map((r) => r.slug), ...selSlugs]);
+    const ends = (o: any) => [o.subject_slug ?? o.subject_id, o.object_slug ?? o.object_id];
+    if (![...rels, ...claims].every((r) => ends(r).every((s) => !s || known.has(s)))) return null;
+    await materialize(payload);
+    const receipt = {
+      at: new Date().toISOString(),
+      reason: "tier-A announcement auto-publish: verified + multi-source + closure-clean",
+    };
+    await db
+      .update(proposals)
+      .set({
+        status: "published",
+        reviewedAt: new Date(),
+        payload: { ...payload, auto_publish: receipt },
+      })
+      .where(eq(proposals.id, proposalId));
+    return receipt;
+  } catch (e) {
+    console.error(`[verify] tryAutoPublish failed for ${proposalId}:`, e);
+    return null;
   }
 }

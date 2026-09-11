@@ -10,8 +10,12 @@ export interface SearchResult {
   content: string;
 }
 
-export async function webSearch(query: string, n = 5): Promise<SearchResult[]> {
-  if (process.env.TAVILY_API_KEY) return tavily(query, n);
+export async function webSearch(
+  query: string,
+  n = 5,
+  opts?: { timeRange?: string },
+): Promise<SearchResult[]> {
+  if (process.env.TAVILY_API_KEY) return tavily(query, n, opts?.timeRange);
   if (process.env.EXA_API_KEY) return exa(query, n);
   return [];
 }
@@ -22,7 +26,7 @@ export function searchProvider(): "tavily" | "exa" | "none" {
   return "none";
 }
 
-async function tavily(q: string, n: number): Promise<SearchResult[]> {
+async function tavily(q: string, n: number, timeRange?: string): Promise<SearchResult[]> {
   const res = await fetch("https://api.tavily.com/search", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -31,6 +35,7 @@ async function tavily(q: string, n: number): Promise<SearchResult[]> {
       query: q,
       max_results: n,
       search_depth: "advanced",
+      ...(timeRange ? { time_range: timeRange } : {}),
     }),
   });
   if (!res.ok) throw new Error(`Tavily error ${res.status}`);

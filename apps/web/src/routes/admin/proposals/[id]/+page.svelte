@@ -143,8 +143,14 @@
   };
   $: done = !!form?.selectionResult;
   $: sel = form?.selectionResult as any;
-  // Closed proposals (published / approved / rejected) are read-only review.
-  $: locked = !!p && p.status !== "pending";
+  // Auto-published rows can be reverted (data stays; row stops counting).
+  // Everything else closed is read-only review.
+  $: revertible =
+    !!p &&
+    p.status === "published" &&
+    !!p.payload?.auto_publish &&
+    !p.payload.auto_publish.reverted_at;
+  $: locked = !!p && p.status !== "pending" && !revertible;
 </script>
 
 <section class="section">
@@ -204,7 +210,24 @@
             {p.status === "rejected" ? "Rejected" : "Published"}
             {p.reviewed_at ? `on ${p.reviewed_at.slice(0, 10)}` : ""} — read-only review.
           </strong>
-          <div class="meta">This proposal is closed; no further actions available.</div>
+          {#if p.payload?.auto_publish}
+            <div class="meta">
+              Auto-published {p.payload.auto_publish.at?.slice(0, 16).replace("T", " ") ?? ""}:
+              {p.payload.auto_publish.reason ?? ""}
+              {p.payload.auto_publish.reverted_at ? "(reverted)" : ""}
+            </div>
+          {:else}
+            <div class="meta">This proposal is closed; no further actions available.</div>
+          {/if}
+        </div>
+      {:else if revertible}
+        <div class="card" style="border-color:#e0a800;">
+          <strong>Auto-published {p.payload.auto_publish.at?.slice(0, 16).replace("T", " ") ?? ""}</strong>
+          <div class="meta">{p.payload.auto_publish.reason ?? ""}</div>
+          <form method="POST" action="?/revert" style="margin-top:10px;">
+            <button class="btn reject">Revert auto-publish</button>
+          </form>
+          <div class="meta">Reverting marks the row rejected; graph data stays in place.</div>
         </div>
       {:else}
         {#if form?.error}
@@ -278,7 +301,7 @@
               value={idx}
               checked={selE[idx]}
               on:change={() => (selE = toggleIn(selE, idx))}
-              disabled={done || locked}
+              disabled={done || p.status !== "pending"}
               title="include in selection"
             />
             <div style="flex:1;">
@@ -318,7 +341,7 @@
               value={idx}
               checked={selR[idx]}
               on:change={() => (selR = toggleIn(selR, idx))}
-              disabled={done || locked}
+              disabled={done || p.status !== "pending"}
               title="include in selection"
             />
             <span>
@@ -347,7 +370,7 @@
               value={idx}
               checked={selC[idx]}
               on:change={() => (selC = toggleIn(selC, idx))}
-              disabled={done || locked}
+              disabled={done || p.status !== "pending"}
               title="include in selection"
               style="margin-top:4px;"
             />

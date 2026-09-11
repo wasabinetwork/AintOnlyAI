@@ -74,6 +74,15 @@ export const actions: Actions = {
     }
     throw redirect(303, "/admin");
   },
+  revert: async ({ params, platform }) => {
+    const { API, KEY } = config(platform);
+    try {
+      await api(API, KEY, `/api/v1/proposals/${params.id}/reject`, { method: "POST" });
+    } catch (e) {
+      return fail(500, { error: e instanceof Error ? e.message : "revert failed" });
+    }
+    throw redirect(303, "/admin");
+  },
   approveSelected: async ({ request, params, platform }) => {
     const { API, KEY } = config(platform);
     const f = await request.formData();

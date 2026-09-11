@@ -116,14 +116,28 @@ export async function materialize(payload: any) {
         !isStubRow(existing) &&
         (existing.description || (existing.categories ?? []).length > 0)
       ) {
-        // Change detection: record transitions of previously-curated fields.
+        // Change detection: record transitions of previously-curated fields,
+        // including facility capacity/status (PRD §46: the 100→140MW event).
         const watched: [string, unknown, unknown][] = [
           ["description", existing.description, values.description],
           ["website", existing.website, values.website],
           ["country", existing.country, values.country],
         ];
+        const oldM = (existing.metrics ?? {}) as Record<string, unknown>;
+        const newM = (values.metrics ?? {}) as Record<string, unknown>;
+        for (const k of ["capacity_mw", "capacity_status", "site", "city"]) {
+          watched.push([`metrics.${k}`, oldM[k], newM[k]]);
+        }
         for (const [field, oldV, newV] of watched) {
-          if (oldV && newV && oldV !== newV) {
+          if (
+            oldV !== undefined &&
+            oldV !== null &&
+            oldV !== "" &&
+            newV !== undefined &&
+            newV !== null &&
+            newV !== "" &&
+            JSON.stringify(oldV) !== JSON.stringify(newV)
+          ) {
             await db.insert(changeEvents).values({
               entityId: existing.id,
               field,
@@ -132,6 +146,10 @@ export async function materialize(payload: any) {
             });
           }
         }
+        const mergedMetrics = { ...oldM };
+        for (const [k, v] of Object.entries(newM)) {
+          if (v !== undefined && v !== null && v !== "") mergedMetrics[k] = v;
+        }
         await db
           .update(entities)
           .set({
@@ -139,6 +157,7 @@ export async function materialize(payload: any) {
             nextResearchAt: nextResearchDate(
               values.aiAdjacencyScore ?? existing.aiAdjacencyScore ?? null,
             ),
+            metrics: mergedMetrics,
             ...(verifiedBatch && !existing.lastVerifiedAt
               ? { lastVerifiedAt: new Date() }
               : {}),
@@ -413,20 +432,32 @@ proposalsRouter.post("/:id/approve-selected", protect(), async (c) => {
 proposalsRouter.post("/:id/reject", protect(), async (c) => {
   const id = c.req.param("id");
   if (!id) return c.json({ error: "missing id" }, 400);
-  const [existing] = await db
-    .select({ status: proposals.status })
-    .from(proposals)
-    .where(eq(proposals.id, id))
-    .limit(1);
+  const [existing] = await db.select().from(proposals).where(eq(proposals.id, id)).limit(1);
   if (!existing) return c.json({ error: "not found" }, 404);
-  if (existing.status !== "pending") {
+  // Revert path: auto-published rows can be reverted (data stays in the
+  // graph — FK-safe; the row stops counting as published). Everything else
+  // closed stays closed.
+  const auto = (existing.payload as any)?.auto_publish;
+  const reverting = existing.status === "published" && auto && !auto.reverted_at;
+  if (existing.status !== "pending" && !reverting) {
     return c.json({ id, status: existing.status, error: "proposal is closed" }, 409);
   }
   await db
     .update(proposals)
-    .set({ status: "rejected", reviewedAt: new Date() })
+    .set({
+      status: "rejected",
+      reviewedAt: new Date(),
+      ...(reverting
+        ? {
+            payload: {
+              ...((existing.payload ?? {}) as any),
+              auto_publish: { ...auto, reverted_at: new Date().toISOString() },
+            },
+          }
+        : {}),
+    })
     .where(and(eq(proposals.id, id)));
-  return c.json({ id, status: "rejected" });
+  return c.json({ id, status: "rejected", reverted: reverting ? true : undefined });
 });
 
 // ---- agent run log (read) ----
