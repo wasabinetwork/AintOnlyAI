@@ -1,11 +1,13 @@
 <script lang="ts">
   import type { PageData, ActionData } from "./$types";
-  import { ENTITY_TYPES } from "@aintonlyai/shared";
+  import { ENTITY_TYPES, PREDICATES } from "@aintonlyai/shared";
   export let data: PageData;
   export let form: ActionData;
 
   const isKnownType = (t: unknown): boolean =>
     typeof t === "string" && (ENTITY_TYPES as readonly string[]).includes(t);
+  const isKnownPred = (p: unknown): boolean =>
+    typeof p === "string" && (PREDICATES as readonly string[]).includes(p);
   // Heuristic near-duplicate match: substring (min length 4) or token-level
   // edit distance ≤ 2. Deliberately conservative to avoid false alarms.
   function normTok(s: string): string {
@@ -321,7 +323,9 @@
             />
             <span>
               {nameOf(r.subject_slug)} <strong>{r.predicate}</strong> {nameOf(r.object_slug)}
-              {#if selR[idx] && !relKept[idx]}
+              {#if !isKnownPred(r.predicate)}
+                <span class="meta"> · invalid predicate, skipped on approve</span>
+              {:else if selR[idx] && !relKept[idx]}
                 <span class="meta"> · dropped: endpoint not selected</span>
               {/if}
             </span>
