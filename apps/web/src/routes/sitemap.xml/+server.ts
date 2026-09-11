@@ -5,11 +5,17 @@ import type { Entity } from "@aintonlyai/shared";
 const BASE = "https://aintonlyai.world";
 
 // Sitemap over canonical /{type}/{slug} URLs (plus top-level sections).
+// Paginates past the API's 200-row cap so no entity is ever cut off.
 export const GET: RequestHandler = async ({ fetch }) => {
-  const { results } = await apiGet<{ results: Entity[] }>(
-    "/api/v1/entities?limit=200",
-    fetch,
-  ).catch(() => ({ results: [] as Entity[] }));
+  const results: Entity[] = [];
+  for (let offset = 0; offset < 1000; offset += 200) {
+    const page = await apiGet<{ results: Entity[] }>(
+      `/api/v1/entities?limit=200&offset=${offset}`,
+      fetch,
+    ).catch(() => ({ results: [] as Entity[] }));
+    results.push(...page.results);
+    if (page.results.length < 200) break;
+  }
   const urls = [
     "",
     "/search",
