@@ -59,10 +59,33 @@ Set `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL*`, and `TAVILY_API_KEY` (
 `EXA_API_KEY`) in the Coolify app environment, then redeploy. See
 [AGENTS.md](AGENTS.md).
 
+## 5. CI/CD + branch protection (Gitea Actions)
+
+- `.gitea/workflows/ci.yml`: `check` (lint/typecheck/build) on every PR/push;
+  `deploy` (Pages + Coolify) only on `main`.
+- `.gitea/workflows/monitor.yml`: nightly 02:00 UTC monitor run (limit 4).
+- `.gitea/workflows/announcements.yml`: weekly Monday 03:00 UTC announcement scan.
+- `main` is branch-protected: direct pushes blocked except `wasabi` (bypass);
+  merges require green `CI / check (pull_request)` (required status check).
+
+## 6. Gitea secrets (repo Settings → Secrets)
+
+| Secret | Purpose |
+|--------|---------|
+| `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` | Pages deploy from CI. |
+| `COOLIFY_TOKEN` | API redeploy from CI (`COOLIFY_BASE` is a repo variable). |
+| `ADMIN_API_KEY` | Nightly/weekly schedules authenticate to the API. |
+
+## 7. Admin gate (Cloudflare Zero Trust)
+
+Self-hosted Access apps on `aintonlyai.world/admin` and `www.aintonlyai.world/admin`
+(session 24h, allowlisted emails, one-time-PIN login). The rest of the site stays
+public. Mutations behind `/admin` additionally require `ADMIN_API_KEY` server-side.
+
 ## Useful commands
 ```bash
 pnpm --filter @aintonlyai/api dev      # local API on :8787
 pnpm --filter @aintonlyai/web dev      # local web on :5173
 pnpm --filter @aintonlyai/api db:push  # migrate
-pnpm --filter @aintonlyai/api seed     # seed 42 entities
+pnpm --filter @aintonlyai/api seed     # seed baseline entities (50 in seed.ts)
 ```

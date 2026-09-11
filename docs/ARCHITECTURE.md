@@ -26,10 +26,12 @@ src/
     llm.ts            # OpenAI-compatible chat client (provider-agnostic)
     search.ts         # Tavily / Exa web search
     agents.ts         # Discovery + Research + Extraction stages
-    verify.ts         # Standalone Verification (advisory verdicts, never publishes)
+    verify.ts         # Standalone Verification (advisory verdicts + narrow Tier-A auto-publish)
+    announce.ts       # Announcement ingress (news scan → NER → proposals)
+    summarize.ts      # Entity summary generator (What-They-Do / Why-It-Matters)
   routes/
     entities.ts       # list / type / get / relationships / graph
-    browse.ts         # search, categories, relationships, claims, sources
+    browse.ts         # search, categories, relationships, claims, sources, queues, metrics, history
     ingestion.ts      # stub ingestion -> proposal
     proposals.ts      # list / approve / approve-selected (materialize) / reject
     agents.ts         # /agents/research, /discover, /monitor, /announcements/scan, /status
@@ -49,12 +51,15 @@ Entity `id` is the slug, so URLs stay clean (`/company/nvidia`).
 
 ### `apps/web` — SvelteKit → Cloudflare Pages
 SSR pages plus machine-readable siblings:
-- `/` homepage (graph overview + featured entities)
-- `/search` entity explorer
-- `/company/:slug` human page (renders relationships, claims, sources)
+- `/` homepage (hero, search, stack grid, recent/connected/growth/research/discovered)
+- `/search` entity explorer (query, category filter, or full browse)
+- `/directory` category index + full entity listing
+- `/metrics` knowledge-quality dashboard (North Star v2 + trend)
+- `/company/:slug` human page (renders relationships, claims, sources, generated summaries)
 - `/company/:slug.json` raw entity JSON
 - `/company/:slug/ld.json` JSON-LD (currently always typed `Organization`)
-- `/admin` review console (protected by `ADMIN_API_KEY`, server-side)
+- `/admin` review console (edge-gated by Cloudflare Access; server calls use `ADMIN_API_KEY`)
+- `/admin/proposals/[id]` per-proposal curation (selective approve, stub-risk review)
 
 Build output is `.svelte-kit/cloudflare`, deployed to the Cloudflare Pages project
 `aintonlyai-web`.
@@ -63,10 +68,12 @@ Build output is `.svelte-kit/cloudflare`, deployed to the Cloudflare Pages proje
 
 ```
 Agent (LLM + web search)
-   │  POST /api/v1/agents/research
+   │  POST /api/v1/agents/research (or nightly monitor / weekly announcement scan)
    ▼
 creates → proposals (status=pending) + agent_runs
-   │  reviewed in /admin
+   │  verification runs in background (verdict + tier, never publishes —
+   │  except narrow Tier-A auto-publish for verified multi-source announcements)
+   │  reviewed in /admin (selective approve / reject / revert)
    ▼
 approve → materialize() → entities / relationships / claims / sources in Postgres
    │
@@ -80,6 +87,8 @@ served by API + rendered by web (incl. .json / ld.json)
 |-----------|-------|
 | API + Postgres | Coolify (project **GAMA**) on VPS `167.88.45.47` (`cerberus.gama.works`) |
 | Web        | Cloudflare Pages project `aintonlyai-web` |
+| Admin gate | Cloudflare Zero Trust Access app on `…/admin` (allowlisted emails, OTP login) |
+| Schedules  | Gitea Actions: nightly monitor (`monitor.yml`), weekly announcements (`announcements.yml`) |
 | Media      | Cloudflare R2 bucket `aintonlyai-media` |
 | DNS        | `aintonlyai.world` + `www` → Pages; `api.aintonlyai.world` → VPS (grey-cloud) |
 | Git        | `https://git.gama.works/wasabi/AintOnlyAI` (Coolify git-pull deploy) |

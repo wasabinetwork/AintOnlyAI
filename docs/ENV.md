@@ -8,7 +8,7 @@ repo. `.env` files are gitignored; `.env.example` documents every key.
 | Variable | Purpose |
 |----------|---------|
 | `DATABASE_URL` | Postgres connection string (internal Coolify URL). |
-| `ADMIN_API_KEY` | Bearer key for protected endpoints (`/proposals`, `/agents`). |
+| `ADMIN_API_KEY` | Master key: approve/reject, key management, `/metrics/snapshot`. Also stored as a Gitea repo secret so the nightly/weekly schedules can authenticate. |
 | `PUBLIC_API_BASE` | Public base URL the web app calls (`https://api.aintonlyai.world`). |
 | `R2_ENDPOINT` | Cloudflare R2 endpoint. |
 | `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` | R2 credentials. |

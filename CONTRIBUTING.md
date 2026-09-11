@@ -49,12 +49,16 @@ admin-only. See [API reference](docs/API.md#authentication).
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | `POST` | `/api/v1/agents/research` | Research a subject by name → creates a proposal. Body: `{ "name": "Coherent" }` |
+| `POST` | `/api/v1/agents/discover` | Candidate entities for a vertical. Body: `{ "vertical": "memory" }` |
+| `POST` | `/api/v1/agents/summarize` | Generate What-They-Do / Why-It-Matters for an entity. Body: `{ "slug": "nvidia" }` |
 | `GET`  | `/api/v1/proposals` | List pending proposals |
 | `GET`  | `/api/v1/proposals/:id` | Inspect a single proposal |
 | `POST` | `/api/v1/proposals/:id/approve` | Materialize a proposal into the graph |
+| `POST` | `/api/v1/proposals/:id/approve-selected` | Materialize selected rows only |
 | `POST` | `/api/v1/proposals/:id/reject` | Reject a proposal |
 | `GET`  | `/api/v1/agent-runs` | List recent agent runs |
 | `GET`  | `/api/v1/graph/:entityId` | Traverse the relationship graph |
+| `GET`  | `/api/v1/browse/metrics` | Knowledge-quality metrics + North Star |
 
 Example:
 
@@ -66,8 +70,9 @@ curl -X POST https://api.aintonlyai.world/api/v1/agents/research \
 ```
 
 A nightly scheduled job researches the stalest entities automatically (up to 4
-per night) — its output also lands in the proposal queue for human review, so
-check `/admin` regularly even if you trigger nothing yourself.
+per night), plus a weekly announcement scan — their output also lands in the
+proposal queue for human review, so check `/admin` regularly even if you trigger
+nothing yourself. The `/metrics` dashboard tracks data quality (North Star v2).
 
 > Content contributions are governed by the editorial principle in the PRD:
 > *"Do not ask whether a company is an AI company. Ask whether the AI era would

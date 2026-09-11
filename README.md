@@ -77,7 +77,9 @@ There are two ways to contribute:
 
 1. **Content (anyone, no account):** research a company/lab/technology and have
    it reviewed into the knowledge graph via the `/admin` console or the agent API
-   (`POST /api/v1/agents/research` → review proposals). See
+   (`POST /api/v1/agents/research` → review proposals with selective approve).
+   Track data quality on the [`/metrics`](https://aintonlyai.world/metrics)
+   dashboard. See
    [CONTRIBUTING.md](CONTRIBUTING.md#1-contributing-content-anyone--no-account-needed).
 2. **Code (maintainers):** open a PR against `main`; the CI `check` must pass,
    then merge to deploy. See

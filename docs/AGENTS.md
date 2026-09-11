@@ -68,6 +68,8 @@ back to model knowledge (empty results) when neither is configured.
 - `GET  /api/v1/browse/queues` → research queues (`stale`, `low_confidence`,
   `orphans`, `unverified_claims`) with counts + samples.
 - `GET  /api/v1/browse/change-events` → field-level change history.
+- `POST /api/v1/agents/summarize { slug }` → LLM What-They-Do / Why-It-Matters
+  summary stored into entity `metrics`, rendered on the entity page.
 - `GET  /api/v1/agents/status` → current provider/model config.
 
 ## Nightly loop
@@ -81,15 +83,21 @@ adjacency) is stamped on every materialize, so the loop always picks the
 stalest work first.
 
 ## Review console (`/admin`)
-A SvelteKit page protected server-side by `ADMIN_API_KEY`:
+Edge-gated by Cloudflare Access (allowlisted emails); server calls use
+`ADMIN_API_KEY`. Deliberately unlisted from the public nav:
 - **Run Research** form (triggers `/agents/research`).
-- **Agent Runs** feed (from `/agent-runs`).
-- **Pending Proposals** queue with **Approve** / **Reject** (calls `/proposals/:id/approve`
-  which materializes the payload into the live graph).
+- **API Keys** card — issue (`research`/`propose` tiers + hourly budget, key
+  shown once) and revoke agent credentials (`POST/GET/DELETE /api/v1/keys`).
+- **Agent Runs** feed (from `/agent-runs`, links to resulting proposals).
+- **Pending Proposals** queue → per-proposal detail pages (`/admin/proposals/[id]`)
+  with NEW-vs-EXISTS badges, stub-risk tiers, verification verdict, and
+  **Approve all / Approve selected / Reject** (closed proposals are read-only;
+  auto-published rows stay revertible).
 
 Approving a proposal runs `materialize()` — it upserts entities (by slug), creates
 relationships and sourced claims, and emits change-events. Nothing reaches the public site
-until a human approves.
+until a human approves (except narrow Tier-A auto-publish for verified
+multi-source announcements, which stays revertible).
 
 ## Typical loop
 1. `POST /agents/research { name: "Coherent" }`

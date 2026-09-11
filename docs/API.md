@@ -20,10 +20,10 @@ Two credential kinds exist:
 | GET | `/keys` | **Admin.** List keys (hashes never leave the server). |
 | DELETE | `/keys/:id` | **Admin.** Revoke immediately (lookups are per-request). |
 
-## Entities
+## Entities (public reads)
 | Method | Path | Notes |
 |--------|------|-------|
-| GET | `/entities` | Query: `type`, `category`, `q`, `limit`, `offset`. |
+| GET | `/entities` | Query: `type`, `category`, `q`, `sort` (`recent`/`connections`/`created`), `limit`, `offset`. |
 | GET | `/companies`, `/projects`, `/technologies`, `/research` | Entities filtered by type. |
 | GET | `/entities/:slug` | Single entity. |
 | GET | `/entities/:slug/relationships` | Incoming + outgoing relationships. |
@@ -43,22 +43,26 @@ Two credential kinds exist:
 |--------|------|-------|
 | POST | `/ingestion/research` | Submit raw research → creates a **pending proposal**. |
 
-## Proposals (protected)
+## Proposals (reads public; writes admin-only)
 | Method | Path | Notes |
 |--------|------|-------|
 | GET | `/proposals` | Query `status` (`pending`/`approved`/`published`/`rejected`). |
 | GET | `/proposals/:id` | Proposal + payload. |
-| POST | `/proposals/:id/approve` | Materialize payload into the graph. |
-| POST | `/proposals/:id/reject` | Reject. |
+| POST | `/proposals/:id/approve` | **Admin.** Materialize full payload into the graph. |
+| POST | `/proposals/:id/approve-selected` | **Admin.** Materialize a selected subset (`{entities[], relationships[], claims[]}` indexes); unselected rows discarded (publish-once). |
+| POST | `/proposals/:id/reject` | **Admin.** Reject (also reverts auto-published rows; graph data stays). Non-pending rows otherwise get `409`. |
 
-## Agents (protected)
+## Agents (`research` tier; status public)
 | Method | Path | Notes |
 |--------|------|-------|
 | POST | `/agents/research` | `{ name }` → runs Research agent, returns `proposalId`. |
-| POST | `/agents/discover` | `{ vertical }` → candidate entities for a layer. |
+| POST | `/agents/discover` | `{ vertical }` → candidate entities for a layer (+ `runId`). |
+| POST | `/agents/monitor` | `{ limit }` (default 4, max 10) → researches stalest entities; nightly via schedule. |
+| POST | `/agents/announcements/scan` | `{ limit }` (default 3, max 5) → news-driven proposals; weekly via schedule. |
+| POST | `/agents/summarize` | `{ slug }` → LLM What-They-Do / Why-It-Matters summaries into entity `metrics`. |
 | GET | `/agents/status` | Reports search provider + LLM config (no auth). |
 
-## Agent runs (protected)
+## Agent runs (public read)
 | Method | Path | Notes |
 |--------|------|-------|
 | GET | `/agent-runs` | Recent agent runs (status, metrics). |
@@ -66,12 +70,15 @@ Two credential kinds exist:
 ## Media
 | Method | Path | Notes |
 |--------|------|-------|
-| POST | `/media` | Multipart upload to R2 (returns 501 if R2 unconfigured). |
+| POST | `/media` | **Admin.** Multipart upload to R2 (returns 501 if R2 unconfigured). |
+| GET | `/media/url` | Public read URL helper. |
 
-## Product metrics (PRD §39–40, public)
+## Product metrics (PRD §39–40, public reads)
 | Method | Path | Notes |
 |--------|------|-------|
-| GET | `/browse/metrics?period=30` | Coverage, connectivity, freshness, evidence, confidence, review, discovery buckets, automation estimate, North Star. Rendered at `/metrics`. |
+| GET | `/browse/metrics?period=30` | Coverage, connectivity, freshness, evidence, confidence, review, discovery buckets, automation estimate, North Star v1 + v2. Rendered at `/metrics`. |
+| POST | `/browse/metrics/snapshot` | **Admin.** Persist a trend-history row (nightly after the monitor run). |
+| GET | `/browse/metrics/history?days=90` | Snapshot trend for the dashboard chart. |
 | GET | `/browse/queues` | Operational research queues (stale, low-confidence, orphans, unverified). |
 | GET | `/browse/change-events` | Field-level change history. |
 
