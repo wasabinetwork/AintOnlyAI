@@ -34,7 +34,7 @@ src/
     browse.ts         # search, categories, relationships, claims, sources, queues, metrics, history
     ingestion.ts      # stub ingestion -> proposal
     proposals.ts      # list / approve / approve-selected (materialize) / reject
-    agents.ts         # /agents/research, /discover, /monitor, /announcements/scan, /status
+    agents.ts         # /agents/research, /discover, /monitor, /announcements/scan, /summarize, /status
     keys.ts           # agent key issuance / listing / revocation (admin-only)
     webhooks.ts       # inbound webhooks
     media.ts          # media upload
@@ -55,9 +55,10 @@ SSR pages plus machine-readable siblings:
 - `/search` entity explorer (query, category filter, or full browse)
 - `/directory` category index + full entity listing
 - `/metrics` knowledge-quality dashboard (North Star v2 + trend)
-- `/company/:slug` human page (renders relationships, claims, sources, generated summaries)
-- `/company/:slug.json` raw entity JSON
-- `/company/:slug/ld.json` JSON-LD (currently always typed `Organization`)
+- `/{type}/:slug` human page (renders relationships, claims, sources, generated summaries, ecosystem map)
+- `/{type}/:slug.json` raw entity JSON (legacy `/company/*` 301s to canonical)
+- `/{type}/:slug/ld.json` JSON-LD with per-type `@type` mapping
+- `/sitemap.xml` + `/robots.txt` (all canonical entity URLs)
 - `/admin` review console (edge-gated by Cloudflare Access; server calls use `ADMIN_API_KEY`)
 - `/admin/proposals/[id]` per-proposal curation (selective approve, stub-risk review)
 

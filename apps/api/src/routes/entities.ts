@@ -89,9 +89,12 @@ entitiesRouter.get("/:id/claims", async (c) => {
 // dependents-of-dependents outward; `?dir=incoming` walks reverse (who depends
 // on this entity, transitively — the downstream-of-capex direction);
 // `?dir=both` unions both. `?predicate=` filters to one predicate.
+// `?category=` keeps only nodes in that category (root always kept) —
+// layer-constrained traversal, e.g. energy nodes upstream of a hyperscaler.
 export async function graphHandler(c: any) {
   const entityId = c.req.param("entityId");
   const depth = Math.min(Number(c.req.query("depth") ?? 3), 6);
+  const category = c.req.query("category") ?? null;
   const dirRaw = c.req.query("dir");
   const dir = dirRaw === "incoming" ? "incoming" : dirRaw === "both" ? "both" : "outgoing";
   const rawPred = c.req.query("predicate");
@@ -133,14 +136,24 @@ export async function graphHandler(c: any) {
     ids.add(e.subject_id);
     ids.add(e.object_id);
   }
-  const nodes = await db
+  const allNodes = await db
     .select()
     .from(entities)
     .where(sql`${entities.id} IN ${Array.from(ids)}`);
+  const inCategory = (n: typeof allNodes[number]) =>
+    !category || n.id === entityId || (n.categories ?? []).includes(category);
+  const nodes = allNodes.filter(inCategory);
+  const kept = new Set(nodes.map((n) => n.id));
+  kept.add(entityId);
+  const keptEdges = category
+    ? edges.filter((e) => kept.has(e.subject_id) && kept.has(e.object_id))
+    : edges;
   return c.json({
     depth,
+    dir,
+    category: category ?? null,
     nodes: nodes.map(serializeEntity),
-    edges,
+    edges: keptEdges,
   });
 }
 

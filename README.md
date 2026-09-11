@@ -8,8 +8,9 @@ AintOnlyAI treats the AI stack as a **knowledge graph**: every entry is an *enti
 (company, research lab, dataset, data center, semiconductor, fund, …) connected to others
 through typed *relationships* (supplies, depends on, operates, invests in, …), each claim
 backed by a *source* with a confidence score. The graph is **machine-first** — every
-page ships a JSON (`/company/:slug.json`) and JSON-LD (`/company/:slug/ld.json`) view so
-agents can read it directly.
+page ships a JSON (`/{type}/:slug.json`) and JSON-LD (`/{type}/:slug/ld.json`) view so
+agents can read it directly. Quality is tracked live on the [`/metrics`](https://aintonlyai.world/metrics)
+dashboard (North Star v2); the full dataset dumps nightly to R2 (`/export`).
 
 ## Stack
 

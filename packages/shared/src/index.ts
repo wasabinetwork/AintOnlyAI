@@ -41,6 +41,7 @@ export const PREDICATES = [
   "FUNDED_BY",
   "ENABLES",
   "USED_BY",
+  "CONSUMES",
 ] as const;
 export type Predicate = (typeof PREDICATES)[number];
 

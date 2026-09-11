@@ -27,7 +27,7 @@ Two credential kinds exist:
 | GET | `/companies`, `/projects`, `/technologies`, `/research` | Entities filtered by type. |
 | GET | `/entities/:slug` | Single entity. |
 | GET | `/entities/:slug/relationships` | Incoming + outgoing relationships. |
-| GET | `/graph/:entityId` | Relationship graph (`depth` query, default 3). |
+| GET | `/graph/:entityId` | Relationship graph: `depth` (default 3, max 6), `dir` (`outgoing`/`incoming`/`both`), `predicate` filter, `category` node filter (root always kept). |
 
 ## Browse / search
 | Method | Path | Notes |
