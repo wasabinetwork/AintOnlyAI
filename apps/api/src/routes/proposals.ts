@@ -224,15 +224,17 @@ export async function materialize(payload: any) {
   }
 
   // 3. relationships (slug-based)
+  const insertedRels: { id: string; subjectId: string; objectId: string }[] = [];
   for (const r of payload?.relationships ?? []) {
     if (!isPredicate(r.predicate)) continue;
     const subjectId = await ensureEntity(r.subject_slug ?? r.subject_id);
     const objectId = await ensureEntity(r.object_slug ?? r.object_id);
     if (!subjectId || !objectId) continue;
+    const relId = r.id ?? `rel_${randomUUID()}`;
     await db
       .insert(relationships)
       .values({
-        id: r.id ?? `rel_${randomUUID()}`,
+        id: relId,
         subjectId,
         predicate: r.predicate,
         objectId,
@@ -242,6 +244,7 @@ export async function materialize(payload: any) {
         validTo: r.valid_to ?? null,
       })
       .onConflictDoNothing();
+    insertedRels.push({ id: relId, subjectId, objectId });
     await emitEvent("relationship.created", subjectId, {
       object_id: objectId,
       predicate: r.predicate,
@@ -249,6 +252,9 @@ export async function materialize(payload: any) {
   }
 
   // 4. claims (slug-based, with source URLs)
+  // Collect per-endpoint source ids so step 5 can attach evidence to the
+  // relationships between the same endpoints (rels otherwise land sourceless).
+  const sourcesByEndpoints = new Map<string, Set<string>>();
   for (const c of payload?.claims ?? []) {
     const subjectId = await ensureEntity(c.subject_slug ?? c.subject_id);
     if (!subjectId || !c.statement) continue;
@@ -264,13 +270,35 @@ export async function materialize(payload: any) {
         predicate: isPredicate(c.predicate) ? c.predicate : "ENABLES",
         objectEntityId: objectId ?? null,
         objectText: c.object_text ?? null,
-        statement: c.statement ?? "",
+        statement: c.statement,
         confidence: String(c.confidence ?? "0.6"),
         verified: c.verified ?? false,
         sourceIds,
       })
       .onConflictDoNothing();
+    if (objectId && sourceIds.length > 0) {
+      const key = `${subjectId}|${objectId}`;
+      if (!sourcesByEndpoints.has(key)) sourcesByEndpoints.set(key, new Set());
+      for (const s of sourceIds) sourcesByEndpoints.get(key)!.add(s);
+    }
     await emitEvent("claim.created", subjectId, { statement: c.statement });
+  }
+
+  // 5. relationship evidence: attach claim sources to rels between the same
+  // endpoints (union with any existing ids).
+  for (const r of insertedRels) {
+    const srcs = sourcesByEndpoints.get(`${r.subjectId}|${r.objectId}`);
+    if (!srcs || srcs.size === 0) continue;
+    const [existing] = await db
+      .select({ sourceIds: relationships.sourceIds })
+      .from(relationships)
+      .where(eq(relationships.id, r.id))
+      .limit(1);
+    const merged = [...new Set([...(existing?.sourceIds ?? []), ...srcs])];
+    await db
+      .update(relationships)
+      .set({ sourceIds: merged })
+      .where(eq(relationships.id, r.id));
   }
 }
 

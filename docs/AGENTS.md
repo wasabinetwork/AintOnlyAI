@@ -13,8 +13,13 @@ Discovery ──▶ Research ──▶ Extraction ──▶ Verification
 ```
 
 - **Discovery** (`runDiscovery`): given a vertical (e.g. *optical infrastructure*),
-  asks the LLM for specific companies/labs/projects in that layer. Runs are
-  persisted (`discovery-agent` / `vertical_discovery`) with a returned `runId`.
+  asks the LLM for specific companies/labs/projects in that layer — deliberately
+  ones NOT typically thought of as AI companies (component suppliers, equipment
+  makers, energy/fiber/cooling providers, fabs, data-center sites), per the seed
+  philosophy (PRD §44). Runs are persisted (`discovery-agent` /
+  `vertical_discovery`) with a returned `runId`. Canonical taxonomy is the 15
+  `MVP_CATEGORIES` (compute → materials); sector coverage without a key
+  (historical) is found via description text.
 - **Research** (`researchEntity`): runs a live web search (Tavily/Exa) plus an
   ownership-angled second pass (subsidiaries/acquisitions), feeds the results to
   the LLM, and produces a structured packet — entity description, typed

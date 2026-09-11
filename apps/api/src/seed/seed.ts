@@ -617,6 +617,32 @@ const DATA: SeedEntity[] = [
     rel: [
       { predicate: "PARTNERS_WITH", target: "nvidia", confidence: 0.75 },
     ],
+  },
+  {
+    slug: "bechtel",
+    type: "company",
+    name: "Bechtel", country: "United States", website: "https://www.bechtel.com", description: "Engineers and builds hyperscale data centers and energy infrastructure.", categories: ["construction", "data_centers"], confidence: 0.9, aiAdjacencyScore: 64,
+  },
+  {
+    slug: "prologis",
+    type: "company",
+    name: "Prologis", country: "United States", website: "https://www.prologis.com", description: "Logistics real estate provider expanding into data-center development for AI workloads.", categories: ["logistics", "data_centers"], confidence: 0.88, aiAdjacencyScore: 62,
+  },
+  {
+    slug: "modine",
+    type: "company",
+    name: "Modine", country: "United States", website: "https://www.modine.com", description: "Manufactures data-center cooling systems including liquid and immersion cooling.", categories: ["cooling", "data_centers"], confidence: 0.89, aiAdjacencyScore: 68,
+    rel: [
+      { predicate: "COMPETES_WITH", target: "vertiv", confidence: 0.8 },
+    ],
+  },
+  {
+    slug: "linde",
+    type: "company",
+    name: "Linde", country: "Ireland", website: "https://www.linde.com", description: "Supplies industrial and electronic gases essential to semiconductor fabrication.", categories: ["materials", "semiconductors"], confidence: 0.9, aiAdjacencyScore: 67,
+    rel: [
+      { predicate: "SUPPLIES", target: "tsmc", confidence: 0.78 },
+    ],
   }
 ];
 
