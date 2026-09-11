@@ -28,7 +28,7 @@ adminRouter.post("/remediate-taxonomy", protect(), async (c) => {
       sql`UPDATE entities SET categories = categories - (${oldC}::text) WHERE categories @> to_jsonb(ARRAY[${oldC}]) AND categories @> to_jsonb(ARRAY[${newC}])`,
     );
     const r2 = await db.execute(
-      sql`UPDATE entities SET categories = (categories - (${oldC}::text)) || jsonb_build_array(${newC}) WHERE categories @> to_jsonb(ARRAY[${oldC}])`,
+      sql`UPDATE entities SET categories = (categories - (${oldC}::text)) || jsonb_build_array((${newC}::text)) WHERE categories @> to_jsonb(ARRAY[${oldC}])`,
     );
     report[`${oldC}_remapped`] = rowCount(r1) + rowCount(r2);
   }
