@@ -41,25 +41,38 @@ export async function scanAnnouncements(limit = 3): Promise<AnnouncementResult> 
 
     for (const h of fresh) {
       try {
-        const ner = await chatJSON<{
+        const nerMessages = (strict: boolean) => [
+          {
+            role: "system",
+            content:
+              "Extract infrastructure-announcement subjects. Output valid JSON only.",
+          },
+          {
+            role: "user",
+            content: `Headline: ${h.title}\nSnippet: ${h.content.slice(0, 800)}\n\nReturn JSON: {"company": "<operating company or null>", "facility": "<named facility/site or null>", "capacity_mw": <number or null>, "location": "<place or null>"}${
+              strict ? " Return ONLY the JSON object, no other text." : ""
+            }`,
+          },
+        ];
+        type Ner = {
           company?: string;
           facility?: string;
           capacity_mw?: number;
           location?: string;
-        }>({
-          model: defaultModel("discovery"),
-          messages: [
-            {
-              role: "system",
-              content:
-                "Extract infrastructure-announcement subjects. Output valid JSON only.",
-            },
-            {
-              role: "user",
-              content: `Headline: ${h.title}\nSnippet: ${h.content.slice(0, 800)}\n\nReturn JSON: {"company": "<operating company or null>", "facility": "<named facility/site or null>", "capacity_mw": <number or null>, "location": "<place or null>"}`,
-            },
-          ],
-        });
+        };
+        let ner: Ner;
+        try {
+          ner = await chatJSON<Ner>({
+            model: defaultModel("discovery"),
+            messages: nerMessages(false) as any,
+          });
+        } catch {
+          // LLMs sometimes trail prose after the JSON object — one strict retry.
+          ner = await chatJSON<Ner>({
+            model: defaultModel("discovery"),
+            messages: nerMessages(true) as any,
+          });
+        }
         const name = ner.company || ner.facility || h.title;
         const outcome = await runResearch(name);
         // Attach the announcement as evidence + tag the research type so the
