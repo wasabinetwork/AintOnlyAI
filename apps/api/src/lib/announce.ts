@@ -3,8 +3,43 @@ import { eq } from "drizzle-orm";
 import { db } from "../db";
 import { proposals, sources, agentRuns } from "../db/schema";
 import { webSearch } from "./search";
-import { chatJSON, defaultModel } from "./llm";
+import { chatCompletion, defaultModel } from "./llm";
 import { runResearch } from "./agents";
+
+// Balanced-brace JSON salvage: finds the first complete {...} object that
+// parses, tolerating fences, leading/trailing prose, and concatenated
+// objects that break naive first-{-to-last-} slicing.
+function extractFirstJSON(text: string): any {
+  let depth = 0;
+  let start = -1;
+  let inStr = false;
+  let esc = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === "\\") esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === "{") {
+      if (depth === 0) start = i;
+      depth++;
+    } else if (ch === "}") {
+      depth--;
+      if (depth === 0 && start >= 0) {
+        try {
+          return JSON.parse(text.slice(start, i + 1));
+        } catch {
+          start = -1;
+        }
+      }
+      if (depth < 0) depth = 0;
+    }
+  }
+  throw new Error("LLM did not return valid JSON");
+}
 
 // Announcement ingress (PRD §46 step 1): time-boxed news search for fresh
 // infrastructure announcements, NER extraction of the subject, dedup against
@@ -62,16 +97,20 @@ export async function scanAnnouncements(limit = 3): Promise<AnnouncementResult> 
         };
         let ner: Ner;
         try {
-          ner = await chatJSON<Ner>({
-            model: defaultModel("discovery"),
-            messages: nerMessages(false) as any,
-          });
+          ner = extractFirstJSON(
+            await chatCompletion({
+              model: defaultModel("discovery"),
+              messages: nerMessages(false) as any,
+            }),
+          );
         } catch {
-          // LLMs sometimes trail prose after the JSON object — one strict retry.
-          ner = await chatJSON<Ner>({
-            model: defaultModel("discovery"),
-            messages: nerMessages(true) as any,
-          });
+          // One strict retry, then give up (recorded in failures).
+          ner = extractFirstJSON(
+            await chatCompletion({
+              model: defaultModel("discovery"),
+              messages: nerMessages(true) as any,
+            }),
+          );
         }
         const name = ner.company || ner.facility || h.title;
         const outcome = await runResearch(name);
