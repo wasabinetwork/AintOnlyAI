@@ -25,10 +25,10 @@ adminRouter.post("/remediate-taxonomy", protect(), async (c) => {
     // (Postgres can't infer their type → error 500). Use @> containment
     // instead — the same pattern entities.ts already uses live.
     const r1 = await db.execute(
-      sql`UPDATE entities SET categories = categories - ${oldC} WHERE categories @> to_jsonb(ARRAY[${oldC}]) AND categories @> to_jsonb(ARRAY[${newC}])`,
+      sql`UPDATE entities SET categories = categories - (${oldC}::text) WHERE categories @> to_jsonb(ARRAY[${oldC}]) AND categories @> to_jsonb(ARRAY[${newC}])`,
     );
     const r2 = await db.execute(
-      sql`UPDATE entities SET categories = (categories - ${oldC}) || jsonb_build_array(${newC}) WHERE categories @> to_jsonb(ARRAY[${oldC}])`,
+      sql`UPDATE entities SET categories = (categories - (${oldC}::text)) || jsonb_build_array(${newC}) WHERE categories @> to_jsonb(ARRAY[${oldC}])`,
     );
     report[`${oldC}_remapped`] = rowCount(r1) + rowCount(r2);
   }
