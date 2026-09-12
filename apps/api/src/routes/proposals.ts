@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { eq, and } from "drizzle-orm";
+import { eq, and, desc } from "drizzle-orm";
 import { randomUUID } from "crypto";
 import { db } from "../db";
 import { proposals, entities, relationships, claims, sources, agentRuns, changeEvents } from "../db/schema";
@@ -464,6 +464,13 @@ proposalsRouter.post("/:id/reject", protect(), async (c) => {
 export const agentRunsRouter = new Hono();
 
 agentRunsRouter.get("/", async (c) => {
-  const rows = await db.select().from(agentRuns).orderBy(agentRuns.startedAt).limit(100);
-  return c.json({ count: rows.length, results: rows.reverse() });
+  const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 100) || 100, 1), 200);
+  const offset = Math.max(Number(c.req.query("offset") ?? 0) || 0, 0);
+  const rows = await db
+    .select()
+    .from(agentRuns)
+    .orderBy(desc(agentRuns.startedAt))
+    .limit(limit)
+    .offset(offset);
+  return c.json({ count: rows.length, results: rows });
 });

@@ -69,7 +69,7 @@ Two credential kinds exist:
 ## Agent runs (public read)
 | Method | Path | Notes |
 |--------|------|-------|
-| GET | `/agent-runs` | Recent agent runs (status, metrics). |
+| GET | `/agent-runs` | Recent agent runs, newest first (`limit` default 100, `offset`). |
 
 ## Media
 | Method | Path | Notes |
