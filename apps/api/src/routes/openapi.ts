@@ -1,7 +1,10 @@
 import { Hono } from "hono";
+import { ENTITY_TYPES, TAXONOMY_CATEGORIES } from "@aintonlyai/shared";
 
 // Hand-maintained OpenAPI 3.1 document (see docs/API.md for prose).
 // Auth: x-api-key or Authorization Bearer. Tiers: read/research/propose/admin.
+// Type/category enums are generated from shared consts so docs track the
+// taxonomy automatically.
 export const openapiRouter = new Hono();
 
 const doc = {
@@ -24,8 +27,9 @@ const doc = {
       get: {
         summary: "List entities",
         parameters: [
-          { name: "type", in: "query", schema: { type: "string" } },
-          { name: "category", in: "query", schema: { type: "string" } },
+          { name: "type", in: "query", schema: { type: "string", enum: [...ENTITY_TYPES] } },
+          { name: "category", in: "query", schema: { type: "string", enum: [...TAXONOMY_CATEGORIES] } },
+          { name: "subcategory", in: "query", schema: { type: "string" }, description: "Sub-area slug, e.g. gpus, hyperscale (free-form only under emerging_technologies)" },
           { name: "q", in: "query", schema: { type: "string" } },
           { name: "sort", in: "query", schema: { type: "string", enum: ["recent", "connections", "created"] } },
           { name: "verified", in: "query", schema: { type: "string", enum: ["1"] }, description: "Only entities with verification stamp" },

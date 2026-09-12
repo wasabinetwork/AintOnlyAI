@@ -40,6 +40,7 @@ export const entities = pgTable(
     founded: integer("founded"),
     status: text("status").notNull().default("active"),
     categories: jsonb("categories").$type<string[]>().notNull().default([]),
+    subcategories: jsonb("subcategories").$type<string[]>().notNull().default([]),
     tags: jsonb("tags").$type<string[]>().notNull().default([]),
     metrics: jsonb("metrics").$type<Record<string, unknown>>().notNull().default({}),
     confidence: numeric("confidence", { precision: 3, scale: 2 }).notNull().default("0"),

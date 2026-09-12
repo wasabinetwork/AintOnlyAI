@@ -8,7 +8,7 @@ import {
   serializeClaim,
   serializeSource,
 } from "../lib/serialize";
-import { PREDICATES } from "@aintonlyai/shared";
+import { PREDICATES, canonicalCategories, canonicalSubcategories } from "@aintonlyai/shared";
 import { protect } from "../lib/auth";
 
 function parseList(c: any) {
@@ -40,6 +40,9 @@ async function listEntities(c: any, forcedType?: string) {
   }
   if (category)
     conditions.push(sql`${entities.categories} @> to_jsonb(ARRAY[${category}])`);
+  const subcategory = c.req.query("subcategory");
+  if (subcategory)
+    conditions.push(sql`${entities.subcategories} @> to_jsonb(ARRAY[${subcategory}])`);
   if (q) {
     const like = `%${q}%`;
     conditions.push(
@@ -357,6 +360,58 @@ entitiesRouter.post("/:id/merge", protect(), async (c) => {
     relationships_repointed: rels,
     claims_repointed: claimsMoved,
   });
+});
+
+// POST /api/v1/entities/:slug/retaxonomize (admin-only) — curator-driven
+// re-tag: replaces categories/subcategories with canonical values (aliases
+// resolved, unknowns dropped, free-form subs only under open-vocabulary
+// categories) and records the transition as change-events. This is the
+// backfill path for taxonomy evolution (e.g. data_centers -> cloud).
+entitiesRouter.post("/:id/retaxonomize", protect(), async (c) => {
+  const idOrSlug = c.req.param("id");
+  if (!idOrSlug) return c.json({ error: "missing id" }, 400);
+  const body = await c.req.json().catch(() => ({}));
+  const categories = canonicalCategories(body.categories);
+  if (categories.length === 0) return c.json({ error: "no valid categories" }, 400);
+  const [row] = await db
+    .select()
+    .from(entities)
+    .where(or(eq(entities.id, idOrSlug), eq(entities.slug, idOrSlug)))
+    .limit(1);
+  if (!row) return c.json({ error: "not found" }, 404);
+  const subcategories = [
+    ...new Set(categories.flatMap((cat) => canonicalSubcategories(cat, body.subcategories))),
+  ];
+  const oldCats = row.categories ?? [];
+  const oldSubs = ((row as any).subcategories ?? []) as string[];
+  if (JSON.stringify([...oldCats].sort()) === JSON.stringify([...categories].sort())) {
+    return c.json({ slug: row.slug, changed: false });
+  }
+  await db
+    .insert(changeEvents)
+    .values({
+      entityId: row.id,
+      field: "categories",
+      oldValue: oldCats as any,
+      newValue: categories as any,
+      confidence: "1",
+    });
+  if (JSON.stringify([...oldSubs].sort()) !== JSON.stringify([...subcategories].sort())) {
+    await db
+      .insert(changeEvents)
+      .values({
+        entityId: row.id,
+        field: "subcategories",
+        oldValue: oldSubs as any,
+        newValue: subcategories as any,
+        confidence: "1",
+      });
+  }
+  await db
+    .update(entities)
+    .set({ categories, subcategories, updatedAt: new Date() })
+    .where(eq(entities.id, row.id));
+  return c.json({ slug: row.slug, changed: true, categories, subcategories });
 });
 
 // DELETE /api/v1/entities/:slug (admin-only) — FK-safe junk removal:

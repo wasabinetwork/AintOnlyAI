@@ -7,8 +7,13 @@ AintOnlyAI is a pnpm-workspace monorepo. Three packages share types through `@ai
 ### `packages/shared`
 Source of truth for the data model. Exports `Entity`, `Relationship`, `Claim`, `Source`,
 `Event`, `Proposal` types plus the controlled vocabularies used everywhere else:
-`ENTITY_TYPES`, `PREDICATES`, `SOURCE_TYPES`, `EVENT_TYPES`, `MVP_CATEGORIES`.
-Keeping these here means the API, web, and (future) agents all agree on the schema.
+`ENTITY_TYPES`, `PREDICATES`, `SOURCE_TYPES`, `EVENT_TYPES`, `TAXONOMY` (+
+`TAXONOMY_CATEGORIES`, `CATEGORY_ALIASES`, `canonicalCategories`,
+`canonicalSubcategories`, `isEntityType`). The taxonomy is data, not prose:
+top-level categories carry labels, sub-area vocab, and open-vocabulary flags;
+`optics` displays as "Optical Infrastructure". Keeping these here means the
+API, web, and agents all agree on the schema — prompt allowlists are generated
+from these consts, never hardcoded.
 
 ### `apps/api` — Hono + Drizzle + Postgres
 A single Hono app mounted under `/api/v1`:

@@ -451,6 +451,9 @@ export async function ensureSchemaColumns() {
   await db.execute(sql`
     ALTER TABLE sources ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ
   `);
+  await db.execute(sql`
+    ALTER TABLE entities ADD COLUMN IF NOT EXISTS subcategories JSONB NOT NULL DEFAULT '[]'
+  `);
 }
 
 // Metric snapshots table: created on first write (same pattern as above).

@@ -25,6 +25,7 @@ export function serializeEntity(e: EntityRow) {
     founded: e.founded,
     status: e.status,
     categories: e.categories,
+    subcategories: (e as any).subcategories ?? [],
     tags: e.tags,
     metrics: e.metrics,
     confidence: num(e.confidence),

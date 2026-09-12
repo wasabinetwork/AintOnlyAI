@@ -3,10 +3,14 @@ import { eq, or } from "drizzle-orm";
 import { db } from "../db";
 import { proposals, agentRuns, entities, relationships, claims } from "../db/schema";
 import { chatJSON, defaultModel } from "./llm";
-import { webSearch, searchProvider } from "./search";
+import { webSearch, searchProvider, DEFAULT_EXCLUDED_DOMAINS } from "./search";
 import { classifySource, publisherOf } from "./sources";
 import { fetchByType } from "./connectors/index";
 import { verifyProposal } from "./verify";
+import { ENTITY_TYPES, TAXONOMY_CATEGORIES, isEntityType } from "@aintonlyai/shared";
+
+const TYPE_LIST = ENTITY_TYPES.join(", ");
+const CATEGORY_LIST = TAXONOMY_CATEGORIES.join(", ");
 
 /** Best-effort ISO date parse for LLM/connector-provided source dates. */
 export function parseSourceDate(v: unknown): string | undefined {
@@ -34,6 +38,7 @@ interface ResearchPacket {
     country?: string;
     founded?: number | null;
     categories: string[];
+    subcategories?: string[];
     ticker?: string | null;
     // Facility/site fields (PRD §46 announcement workflow). Asked only when
     // relevant (facilities, data centers, energy projects); carried through
@@ -104,7 +109,9 @@ export async function researchEntity(name: string): Promise<{
   } catch {
     knownContext = "";
   }
-  const results = await webSearch(`${name} what they do AI infrastructure business`, 6);
+  const results = await webSearch(`${name} what they do AI infrastructure business`, 6, {
+    excludeDomains: DEFAULT_EXCLUDED_DOMAINS,
+  });
   // Typed connectors (SEC, GitHub, arXiv, OpenAlex, patents, Stack Exchange,
   // gov): pre-typed evidence that flows through extraction with provenance
   // intact instead of collapsing to "web".
@@ -138,8 +145,8 @@ ${provider !== "none" ? `Use the sources below (prefer statements you can tie to
 
 Return JSON:
 {
-  "entity": { "name","type" (one of: company, research_lab, project, technology, product, university, dataset, paper, github_repository, facility, data_center, energy_project, semiconductor, hardware_component, fund, organization, standard, person), "description", "website", "country", "founded" (number or null), "categories" (array of: compute, semiconductors, memory, networking, optics, data_centers, energy, ai_infrastructure_software, research, open_source, robotics, construction, logistics, cooling, materials), "ticker" (or null), plus ONLY for facility/data_center/energy_project/fab subjects: "site", "city", "coordinates", "capacity_mw" (number or null), "capacity_status" (announced|planned|operational or null), "construction_partners" (array), "power_suppliers" (array), "financing" ({amount, round, lenders}), plus for ANY subject "ai_revenue_exposure" (one line on how it benefits from AI infrastructure spending, or null) },
-  "relationships": [ { "predicate" (SUPPLIES|USES|DEPENDS_ON|COMPETES_WITH|PARTNERS_WITH|OWNS|OPERATES|DEVELOPS|MANUFACTURES|INVESTS_IN|ACQUIRED|FUNDED_BY|ENABLES|USED_BY|CONSUMES), "target_name", "target_type", "confidence" (0-1) } ],
+  "entity": { "name","type" (one of: ${TYPE_LIST}), "description", "website", "country", "founded" (number or null), "categories" (array of: ${CATEGORY_LIST}; prefer "cloud" over "data_centers" for hyperscalers/GPU clouds, never use legacy construction/logistics/cooling/materials for new rows), "subcategories" (array of sub-area slugs for the chosen categories, e.g. compute -> ["gpus"], data_centers -> ["hyperscale"]; free-form allowed ONLY under "emerging_technologies"), "ticker" (or null), plus ONLY for facility/data_center/energy_project/fab subjects: "site", "city", "coordinates", "capacity_mw" (number or null), "capacity_status" (announced|planned|operational or null), "construction_partners" (array), "power_suppliers" (array), "financing" ({amount, round, lenders}), plus for ANY subject "ai_revenue_exposure" (one line on how it benefits from AI infrastructure spending, or null) },
+  "relationships": [ { "predicate" (SUPPLIES|USES|DEPENDS_ON|COMPETES_WITH|PARTNERS_WITH|OWNS|OPERATES|DEVELOPS|MANUFACTURES|INVESTS_IN|ACQUIRED|FUNDED_BY|ENABLES|USED_BY|CONSUMES), "target_name", "target_type" (one of: ${TYPE_LIST}), "confidence" (0-1) } ],
   Use CONSUMES whenever a data center, fab, or facility consumes electricity, power, water, or cooling from an energy/utility provider (e.g. "Equinix CONSUMES Constellation Energy"). Prefer CONSUMES over DEPENDS_ON for consumption flows.
   "claims": [ { "statement", "predicate" (optional), "target_name" (optional), "confidence" (0-1), "source_url", "source_title", "source_date" (publication date if known, or null) } ]
 }`;
@@ -213,12 +220,13 @@ export async function extractResearch(packet: ResearchPacket): Promise<Extractio
     const entities: any[] = [
       {
         name: e.name,
-        type: e.type,
+        type: isEntityType(e.type) ? e.type : undefined,
         description: e.description,
         website: e.website ?? "",
         country: e.country ?? "",
         founded: e.founded ?? null,
         categories: e.categories ?? [],
+        subcategories: e.subcategories ?? [],
         ticker: e.ticker ?? null,
         slug: mainSlug,
         confidence: 0.8,
@@ -232,7 +240,14 @@ export async function extractResearch(packet: ResearchPacket): Promise<Extractio
     for (const r of packet.relationships ?? []) {
       const tSlug = slugify(r.target_name);
       if (!entities.find((x) => x.slug === tSlug)) {
-        entities.push({ name: r.target_name, type: r.target_type || "company", slug: tSlug, confidence: 0.5 });
+        // Invalid target types are left untyped: materialize skips untyped
+        // stubs instead of defaulting them to "company".
+        entities.push({
+          name: r.target_name,
+          ...(isEntityType(r.target_type) ? { type: r.target_type } : {}),
+          slug: tSlug,
+          confidence: 0.5,
+        });
       }
       relationships.push({
         subject_slug: mainSlug,
@@ -256,7 +271,7 @@ export async function extractResearch(packet: ResearchPacket): Promise<Extractio
       }
       const tSlug = c.target_name ? slugify(c.target_name) : undefined;
       if (tSlug && !entities.find((x) => x.slug === tSlug)) {
-        entities.push({ name: c.target_name!, type: "company", slug: tSlug, confidence: 0.5 });
+        entities.push({ name: c.target_name!, slug: tSlug, confidence: 0.5 });
       }
       claims.push({
         subject_slug: mainSlug,
@@ -358,8 +373,8 @@ export async function runDiscovery(
     metrics: { vertical },
   });
   try {
-    const prompt = `List 8-12 specific companies, labs, projects, or facilities that are part of the "${vertical}" layer of the AI industrial stack but are NOT typically thought of as "AI companies" (e.g. component suppliers, equipment makers, energy/fiber/cooling providers, fabs, data-center sites).
-Return JSON: { "candidates": [ { "name", "type" (company|research_lab|project|technology|product|university|facility), "reason" } ] }`;
+    const prompt = `List 8-12 specific companies, labs, projects, facilities, funds, programs, people, standards, or investments that are part of the "${vertical}" layer of the AI industrial stack but are NOT typically thought of as "AI companies" (e.g. component suppliers, equipment makers, energy/fiber/cooling providers, fabs, data-center sites, infrastructure funds, government programs).
+Return JSON: { "candidates": [ { "name", "type" (one of: ${TYPE_LIST}), "reason" } ] }`;
     const data = await chatJSON<{ candidates: CandidateEntity[] }>({
       model: defaultModel("discovery"),
       role: "discovery",

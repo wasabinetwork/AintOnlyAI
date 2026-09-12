@@ -101,11 +101,15 @@ export interface Entity {
   founded: number | null;
   status: string;
   categories: string[];
+  subcategories?: string[];
   tags: string[];
   metrics: Record<string, unknown>;
   confidence: number;
   ai_adjacency_score: number | null;
   ticker?: string | null;
+  // View-only joins (populated at serialize/read time, not stored on the row).
+  sources?: Source[];
+  relationships?: Relationship[];
   created_at: string;
   updated_at: string;
   last_researched_at: string | null;
@@ -181,24 +185,157 @@ export interface Proposal {
   reviewed_at: string | null;
 }
 
-// MVP taxonomy categories (PRD §7, §36, §38, §44:
-// optics/compute/semiconductors/memory/networking/data_centers/energy +
-// software/research/open_source/robotics + physical-world layers)
-export const MVP_CATEGORIES = [
-  "compute",
-  "semiconductors",
-  "memory",
-  "networking",
-  "optics",
-  "data_centers",
-  "energy",
-  "ai_infrastructure_software",
-  "research",
-  "open_source",
-  "robotics",
-  "construction",
-  "logistics",
-  "cooling",
-  "materials",
-] as const;
+// Extensible taxonomy (spec §7): top-level categories with sub-area vocab.
+// - `label` is the canonical display name (DB value stays a stable slug, so
+//   renames like "optics" -> "Optical Infrastructure" need no migration).
+// - `openVocabulary`: only emerging_technologies accepts free-form subs.
+// - `legacy`: kept valid for already-stored rows; agents should prefer the
+//   successor (e.g. cooling -> data_centers/cooling, construction ->
+//   manufacturing). Unknown TOP-LEVEL values are still dropped at materialize
+//   time; only subs under an open-vocabulary category pass through freely.
+export interface TaxonomyNode {
+  label: string;
+  subcategories: string[];
+  openVocabulary?: boolean;
+  legacy?: boolean;
+  successor?: string;
+}
+export const TAXONOMY: Record<string, TaxonomyNode> = {
+  compute: {
+    label: "Compute",
+    subcategories: ["gpus", "cpus", "tpus", "ai_accelerators", "inference_chips", "training_hardware", "edge_compute", "neuromorphic_computing"],
+  },
+  semiconductors: {
+    label: "Semiconductors",
+    subcategories: ["chip_designers", "foundries", "semiconductor_equipment", "packaging", "testing", "lithography", "wafer_manufacturing", "specialty_materials"],
+  },
+  memory: {
+    label: "Memory",
+    subcategories: ["dram", "hbm", "nand", "storage", "memory_controllers"],
+  },
+  networking: {
+    label: "Networking",
+    subcategories: ["switches", "routers", "network_processors", "ethernet", "infiniband", "interconnect", "cabling"],
+  },
+  optics: {
+    label: "Optical Infrastructure",
+    subcategories: ["fiber_optics", "optical_transceivers", "lasers", "photonics", "optical_switches", "optical_components", "coherent_optics"],
+  },
+  data_centers: {
+    label: "Data Centers",
+    subcategories: ["hyperscale", "colocation", "developers", "cooling", "liquid_cooling", "hvac", "power_distribution", "backup_generation"],
+  },
+  energy: {
+    label: "Energy",
+    subcategories: ["generation", "renewable_energy", "natural_gas", "nuclear", "geothermal", "batteries", "energy_storage", "transmission", "grid_infrastructure"],
+  },
+  cloud: {
+    label: "Cloud",
+    subcategories: ["hyperscalers", "gpu_clouds", "inference_clouds", "infrastructure_providers", "managed_ai_infrastructure"],
+  },
+  ai_infrastructure_software: {
+    label: "AI Software Infrastructure",
+    subcategories: ["orchestration", "inference", "serving", "mlops", "vector_databases", "observability", "evaluation", "training_infrastructure"],
+  },
+  data: {
+    label: "Data",
+    subcategories: ["datasets", "data_marketplaces", "synthetic_data", "labeling", "data_pipelines", "web_scale_data", "proprietary_datasets"],
+  },
+  research: {
+    label: "Research",
+    subcategories: ["universities", "research_labs", "institutes", "academic_projects", "research_papers", "benchmarks", "open_research"],
+  },
+  robotics: {
+    label: "Robotics",
+    subcategories: ["humanoids", "industrial_robotics", "autonomous_vehicles", "drones", "embodied_ai", "robot_hardware"],
+  },
+  manufacturing: {
+    label: "Manufacturing",
+    subcategories: ["advanced_manufacturing", "machine_tools", "electronics_manufacturing", "industrial_automation", "precision_components"],
+  },
+  capital: {
+    label: "Capital",
+    subcategories: ["venture_capital", "private_equity", "public_markets", "government_funding", "infrastructure_financing"],
+  },
+  policy_institutions: {
+    label: "Policy & Institutions",
+    subcategories: ["governments", "regulators", "standards_organizations", "industry_associations", "public_research_programs"],
+  },
+  open_source: {
+    label: "Open Source",
+    subcategories: ["github_projects", "model_ecosystems", "developer_tooling", "ai_frameworks", "datasets", "protocols"],
+  },
+  emerging_technologies: {
+    label: "Emerging Technologies",
+    subcategories: ["photonic_computing", "quantum_computing", "silicon_photonics", "advanced_cooling", "new_memory_architectures", "alternative_compute", "novel_power", "advanced_packaging", "optical_interconnect", "edge_intelligence"],
+    openVocabulary: true,
+  },
+  // Legacy values: valid for existing rows, not emitted by agents.
+  construction: { label: "Construction", subcategories: [], legacy: true, successor: "manufacturing" },
+  logistics: { label: "Logistics", subcategories: [], legacy: true, successor: "manufacturing" },
+  cooling: { label: "Cooling", subcategories: [], legacy: true, successor: "data_centers" },
+  materials: { label: "Materials", subcategories: [], legacy: true, successor: "manufacturing" },
+};
+export const TAXONOMY_CATEGORIES = Object.keys(TAXONOMY);
+// Back-compat alias (same values, new name preferred in new code).
+export const MVP_CATEGORIES = TAXONOMY_CATEGORIES;
 export type MvpCategory = (typeof MVP_CATEGORIES)[number];
+
+// Retired/alternate spellings -> canonical DB value.
+export const CATEGORY_ALIASES: Record<string, string> = {
+  optical_infrastructure: "optics",
+  research_labs: "research",
+  cloud_computing: "cloud",
+  hyperscaler: "cloud",
+  hyperscalers: "cloud",
+  data_center: "data_centers",
+  ai_software: "ai_infrastructure_software",
+  ai_infra_software: "ai_infrastructure_software",
+  policy: "policy_institutions",
+  venture_capital: "capital",
+  dataset: "data",
+  manufacturing_industrial: "manufacturing",
+  emerging: "emerging_technologies",
+  emerging_tech: "emerging_technologies",
+};
+
+export function canonicalCategory(c: unknown): string | undefined {
+  if (typeof c !== "string") return undefined;
+  const v = CATEGORY_ALIASES[c] ?? c;
+  return (TAXONOMY_CATEGORIES as readonly string[]).includes(v) ? v : undefined;
+}
+export function canonicalCategories(cats: unknown): string[] {
+  if (!Array.isArray(cats)) return [];
+  const out: string[] = [];
+  for (const c of cats) {
+    const v = canonicalCategory(c);
+    if (v && !out.includes(v)) out.push(v);
+  }
+  return out;
+}
+// Sub-area validation: known subs pass; free-form passes ONLY under an
+// open-vocabulary category (emerging_technologies), slugified.
+export function canonicalSubcategories(cat: string, subs: unknown): string[] {
+  if (!Array.isArray(subs)) return [];
+  const node = TAXONOMY[cat];
+  if (!node) return [];
+  const out: string[] = [];
+  for (const s of subs) {
+    if (typeof s !== "string" || !s) continue;
+    const slug = s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60);
+    if (!slug) continue;
+    if (node.subcategories.includes(slug) || node.subcategories.includes(s)) {
+      const v = node.subcategories.includes(slug) ? slug : s;
+      if (!out.includes(v)) out.push(v);
+    } else if (node.openVocabulary && !out.includes(slug)) {
+      out.push(slug);
+    }
+  }
+  return out;
+}
+export function isEntityType(t: unknown): t is EntityType {
+  return typeof t === "string" && (ENTITY_TYPES as readonly string[]).includes(t);
+}
+export function taxonomyLabel(cat: string): string {
+  return TAXONOMY[cat]?.label ?? cat;
+}

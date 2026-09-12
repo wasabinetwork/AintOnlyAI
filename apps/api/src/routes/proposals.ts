@@ -8,37 +8,20 @@ import { protect, agentAuth } from "../lib/auth";
 import { resolveSourceType, publisherOf } from "../lib/sources";
 import { ensureSchemaColumns } from "./browse";
 import {
-  ENTITY_TYPES,
   PREDICATES,
-  MVP_CATEGORIES,
-  type EntityType,
+  isEntityType,
+  canonicalCategories,
+  canonicalSubcategories,
   type Predicate,
 } from "@aintonlyai/shared";
 
-const isEntityType = (t: unknown): t is EntityType =>
-  typeof t === "string" && (ENTITY_TYPES as readonly string[]).includes(t);
 const isPredicate = (p: unknown): p is Predicate =>
   typeof p === "string" && (PREDICATES as readonly string[]).includes(p);
-// Canonical taxonomy: only MVP categories are written to the DB. Unknown
-// values are dropped (the original payload stays intact on the proposal row
-// for reviewer inspection). CATEGORY_ALIASES keeps in-flight proposals that
-// were researched under retired names (optical_infrastructure, research_labs)
-// from losing their categories after the PRD §38 rename.
-const CATEGORY_ALIASES: Record<string, string> = {
-  optical_infrastructure: "optics",
-  research_labs: "research",
-};
-const canonicalCategories = (cats: unknown): string[] =>
-  Array.isArray(cats)
-    ? cats
-        .map((c) =>
-          typeof c === "string" ? (CATEGORY_ALIASES[c] ?? c) : undefined,
-        )
-        .filter(
-          (c): c is string =>
-            typeof c === "string" && (MVP_CATEGORIES as readonly string[]).includes(c),
-        )
-    : [];
+// Canonical taxonomy comes from @aintonlyai/shared (TAXONOMY +
+// canonicalCategories/canonicalSubcategories): aliases resolve retired names,
+// unknown top-level values are dropped (original payload stays intact on the
+// proposal row for reviewer inspection), and free-form sub-areas pass only
+// under open-vocabulary categories (emerging_technologies).
 const isStubRow = (row: { confidence: unknown; description: unknown; categories: unknown }) =>
   Number(row.confidence) < 0.6 &&
   !row.description &&
@@ -100,6 +83,13 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
   // skipped, so re-research actually improves them. Rows landing from a
   // verification-verdict=verified proposal get lastVerifiedAt stamped.
   const verifiedBatch = (payload as any)?.verification?.verdict === "verified";
+  // Declared types by slug, so relationship/claim targets referenced but not
+  // listed in `entities` inherit their real type instead of a default.
+  const typeBySlug = new Map<string, string>();
+  for (const e of payload?.entities ?? []) {
+    if (!e?.name || !isEntityType(e?.type)) continue;
+    typeBySlug.set(e.slug ?? slugify(e.name), e.type);
+  }
   for (const e of payload?.entities ?? []) {
     if (!e?.name) continue;
     const slug = e.slug ?? slugify(e.name);
@@ -116,6 +106,7 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
       founded: e.founded ?? null,
       status: e.status ?? "active",
       categories,
+      subcategories: categories.flatMap((c) => canonicalSubcategories(c, e.subcategories)),
       tags: e.tags ?? [],
       metrics: e.metrics ?? {},
       confidence: String(e.confidence ?? "0.5"),
@@ -208,10 +199,49 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
           if (eventId) touchedEvents.push({ eventId, slug });
           description = values.description;
         }
+        // Taxonomy re-tag: an approved proposal carrying a non-empty,
+        // differing canonical category set re-tags the row (recorded as an
+        // event, so e.g. data_centers -> cloud retags are auditable). This is
+        // what keeps curated rows current as the taxonomy evolves.
+        let nextCategories: string[] | undefined;
+        let nextSubcategories: string[] | undefined;
+        const sameSet = (a: unknown, b: string[]) =>
+          Array.isArray(a) &&
+          a.length === b.length &&
+          [...a].sort().join("|") === [...b].sort().join("|");
+        if (categories.length > 0 && !sameSet(existing.categories, categories)) {
+          const eventId = await recordChange(
+            existing.id,
+            slug,
+            "categories",
+            existing.categories,
+            categories,
+            values.confidence,
+          );
+          if (eventId) touchedEvents.push({ eventId, slug });
+          nextCategories = categories;
+          nextSubcategories = values.subcategories;
+        } else if (
+          (values.subcategories ?? []).length > 0 &&
+          !sameSet((existing as any).subcategories, values.subcategories ?? [])
+        ) {
+          const eventId = await recordChange(
+            existing.id,
+            slug,
+            "subcategories",
+            (existing as any).subcategories ?? [],
+            values.subcategories,
+            values.confidence,
+          );
+          if (eventId) touchedEvents.push({ eventId, slug });
+          nextSubcategories = values.subcategories;
+        }
         await db
           .update(entities)
           .set({
             description,
+            ...(nextCategories ? { categories: nextCategories } : {}),
+            ...(nextSubcategories ? { subcategories: nextSubcategories } : {}),
             lastResearchedAt: new Date(),
             nextResearchAt: nextResearchDate(
               values.aiAdjacencyScore ?? existing.aiAdjacencyScore ?? null,
@@ -266,6 +296,9 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
 
   // Ensure any referenced slug has a corresponding entity row (LLM payloads may
   // reference relationship/claim targets that were not listed in `entities`).
+  // Stubs inherit the payload-declared type; slugs with NO known type are
+  // skipped (edge dropped, payload preserved for reviewer eyes) — never
+  // defaulted to "company".
   async function ensureEntity(slug: string | undefined): Promise<string | undefined> {
     if (!slug) return undefined;
     if (idBySlug.has(slug)) return idBySlug.get(slug);
@@ -279,12 +312,14 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
       idBySlug.set(slug, existing.id);
       return existing.id;
     }
+    const declared = typeBySlug.get(slug);
+    if (!declared) return undefined;
     const id = slug;
     await db
       .insert(entities)
       .values({
         id,
-        type: "company",
+        type: declared,
         name: slug.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
         slug,
         aliases: [],
@@ -294,11 +329,12 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
         founded: null,
         status: "active",
         categories: [],
+        subcategories: [],
         tags: [],
         confidence: "0.4",
       })
       .onConflictDoNothing();
-    emitEvent("entity.created", id, { name: slug, stub: true });
+    emitEvent("entity.created", id, { name: slug, stub: true, type: declared });
     idBySlug.set(slug, id);
     return id;
   }

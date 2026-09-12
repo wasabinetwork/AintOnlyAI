@@ -13,21 +13,23 @@
     }
   }
 
-  // Ordered stack layers (PRD §3, top = closest to applications).
+  // Ordered stack layers (top = closest to applications). Every taxonomy
+  // category appears in exactly one layer; legacy values roll into
+  // Industrial Supply Chain via their successors.
   const layers: { label: string; cats: string[] }[] = [
-    { label: "AI Applications", cats: [] },
-    { label: "AI Agents / Software", cats: ["ai_infrastructure_software", "open_source"] },
-    { label: "Models", cats: [] },
+    { label: "AI Software & Cloud", cats: ["ai_infrastructure_software", "open_source", "cloud"] },
+    { label: "Data", cats: ["data"] },
     { label: "Training & Inference", cats: ["compute", "data_centers"] },
-    { label: "Compute", cats: ["compute"] },
     { label: "Semiconductors", cats: ["semiconductors"] },
     { label: "Memory", cats: ["memory"] },
     { label: "Networking", cats: ["networking"] },
-    { label: "Optics", cats: ["optics"] },
-    { label: "Data Centers", cats: ["data_centers"] },
+    { label: "Optical Infrastructure", cats: ["optics"] },
     { label: "Power & Energy", cats: ["energy"] },
-    { label: "Industrial Supply Chain", cats: ["construction", "logistics", "cooling", "materials"] },
-    { label: "Capital / Policy / Research", cats: ["research"] },
+    { label: "Industrial Supply Chain", cats: ["manufacturing", "construction", "logistics", "cooling", "materials"] },
+    { label: "Capital & Policy", cats: ["capital", "policy_institutions"] },
+    { label: "Research", cats: ["research"] },
+    { label: "Robotics", cats: ["robotics"] },
+    { label: "Emerging Technologies", cats: ["emerging_technologies"] },
   ];
   $: catCount = Object.fromEntries(data.categories.map((c) => [c.category, c.count]));
   $: layerSize = (cats: string[]) => cats.reduce((a, c) => a + (catCount[c] ?? 0), 0);

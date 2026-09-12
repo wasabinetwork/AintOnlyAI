@@ -22,6 +22,10 @@ const SCHEMA_TYPE: Record<string, string> = {
   project: "Project",
   event: "Event",
   person: "Person",
+  government_program: "GovernmentService",
+  investment: "InvestmentFund",
+  standard: "DefinedTerm",
+  github_repository: "SoftwareSourceCode",
 };
 
 export const GET: RequestHandler = async ({ params, fetch }) => {

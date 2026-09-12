@@ -13,6 +13,7 @@ interface SeedEntity {
   website?: string;
   description: string;
   categories: string[];
+  subcategories?: string[];
   confidence: number;
   aiAdjacencyScore: number;
   rel?: { predicate: Predicate; target: string; confidence: number }[];
@@ -364,7 +365,8 @@ const DATA: SeedEntity[] = [
     country: "United States",
     website: "https://microsoft.com",
     description: "Hyperscaler building AI data centers and Azure AI infrastructure.",
-    categories: ["data_centers"],
+    categories: ["cloud", "data_centers"],
+    subcategories: ["hyperscalers"],
     confidence: 0.98,
     aiAdjacencyScore: 89,
     rel: [
@@ -381,7 +383,8 @@ const DATA: SeedEntity[] = [
     country: "United States",
     website: "https://aws.amazon.com",
     description: "Hyperscaler providing cloud and GPU compute for AI workloads.",
-    categories: ["data_centers"],
+    categories: ["cloud", "data_centers"],
+    subcategories: ["hyperscalers"],
     confidence: 0.97,
     aiAdjacencyScore: 88,
     rel: [
@@ -397,7 +400,8 @@ const DATA: SeedEntity[] = [
     country: "United States",
     website: "https://google.com",
     description: "Hyperscaler developing TPUs and operating large AI infrastructure.",
-    categories: ["data_centers", "compute"],
+    categories: ["cloud", "data_centers", "compute"],
+    subcategories: ["hyperscalers", "tpus"],
     confidence: 0.97,
     aiAdjacencyScore: 90,
     rel: [
@@ -643,7 +647,59 @@ const DATA: SeedEntity[] = [
     rel: [
       { predicate: "SUPPLIES", target: "tsmc", confidence: 0.78 },
     ],
-  }
+  },
+  // Taxonomy-expansion seeds: first rows for the new categories/types.
+  {
+    slug: "coreweave",
+    type: "company",
+    name: "CoreWeave", country: "United States", website: "https://www.coreweave.com", ticker: "CRWV", description: "GPU cloud purpose-built for AI training and inference at scale.", categories: ["cloud", "compute"], subcategories: ["gpu_clouds"], confidence: 0.9, aiAdjacencyScore: 82,
+    rel: [
+      { predicate: "USES", target: "nvidia", confidence: 0.9 },
+    ],
+  },
+  {
+    slug: "scale-ai",
+    type: "company",
+    name: "Scale AI", country: "United States", website: "https://scale.com", description: "Data labeling and evaluation platform supplying training data for AI labs.", categories: ["data", "ai_infrastructure_software"], subcategories: ["labeling", "evaluation"], confidence: 0.9, aiAdjacencyScore: 74,
+  },
+  {
+    slug: "foxconn",
+    type: "company",
+    name: "Foxconn", country: "Taiwan", website: "https://www.foxconn.com", ticker: "2317.TW", description: "Electronics manufacturer assembling AI servers and data-center hardware at volume.", categories: ["manufacturing"], subcategories: ["electronics_manufacturing"], confidence: 0.9, aiAdjacencyScore: 70,
+  },
+  {
+    slug: "digitalbridge",
+    type: "fund",
+    name: "DigitalBridge", country: "United States", website: "https://digitalbridge.com", ticker: "DBRG", description: "Infrastructure fund investing in data centers, fiber, and towers underpinning AI growth.", categories: ["capital"], subcategories: ["infrastructure_financing"], confidence: 0.88, aiAdjacencyScore: 68,
+  },
+  {
+    slug: "chips-program-office",
+    type: "government_program",
+    name: "CHIPS Program Office", country: "United States", website: "https://www.nist.gov/chips", description: "US government program funding domestic semiconductor manufacturing and R&D.", categories: ["policy_institutions", "semiconductors"], subcategories: ["public_research_programs"], confidence: 0.92, aiAdjacencyScore: 72,
+  },
+  {
+    slug: "ucie",
+    type: "standard",
+    name: "UCIe", website: "https://www.uciexpress.org", description: "Open chiplet interconnect standard for advanced semiconductor packaging.", categories: ["semiconductors", "policy_institutions"], subcategories: ["packaging", "standards_organizations"], confidence: 0.88, aiAdjacencyScore: 66,
+  },
+  {
+    slug: "psiquantum",
+    type: "company",
+    name: "PsiQuantum", country: "United States", website: "https://www.psiquantum.com", description: "Photonic quantum computing company building fault-tolerant quantum systems.", categories: ["emerging_technologies"], subcategories: ["quantum_computing", "photonic_computing"], confidence: 0.88, aiAdjacencyScore: 64,
+  },
+  {
+    slug: "jensen-huang",
+    type: "person",
+    name: "Jensen Huang", country: "United States", description: "Co-founder and CEO of NVIDIA, architect of its AI-compute strategy.", categories: ["compute"], confidence: 0.95, aiAdjacencyScore: 78,
+    rel: [
+      { predicate: "OPERATES", target: "nvidia", confidence: 0.95 },
+    ],
+  },
+  {
+    slug: "mit",
+    type: "university",
+    name: "MIT", country: "United States", website: "https://www.mit.edu", description: "Research university producing foundational AI and computing systems research.", categories: ["research"], subcategories: ["universities"], confidence: 0.92, aiAdjacencyScore: 66,
+  },
 ];
 
 async function main() {
@@ -667,6 +723,7 @@ async function main() {
         country: e.country ?? "",
         status: "active",
         categories: e.categories,
+        subcategories: e.subcategories ?? [],
         tags: [],
         metrics: {},
         confidence: String(e.confidence),

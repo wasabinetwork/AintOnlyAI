@@ -17,17 +17,24 @@ Discovery ──▶ Research ──▶ Extraction ──▶ Verification
   ones NOT typically thought of as AI companies (component suppliers, equipment
   makers, energy/fiber/cooling providers, fabs, data-center sites), per the seed
   philosophy (PRD §44). Runs are persisted (`discovery-agent` /
-  `vertical_discovery`) with a returned `runId`. Canonical taxonomy is the 15
-  `MVP_CATEGORIES` (compute → materials); sector coverage without a key
-  (historical) is found via description text.
-- **Research** (`researchEntity`): runs a live web search (Tavily/Exa) plus an
-  ownership-angled second pass (subsidiaries/acquisitions), feeds the results to
-  the LLM, and produces a structured packet — entity description, typed
-  relationships, and sourced claims.
+  `vertical_discovery`) with a returned `runId`. Canonical taxonomy is the
+  extensible `TAXONOMY` map in `@aintonlyai/shared` (top-level categories with
+  sub-area vocab; `emerging_technologies` is open-vocabulary; legacy values
+  construction/logistics/cooling/materials stay valid but are never emitted
+  for new rows). Prompt allowlists are generated from shared consts — never
+  hardcode type/category lists in prompts.
+- **Research** (`researchEntity`): runs a live web search (Tavily advanced
+  depth + low-signal domain exclusions, per-topic `DOMAIN_HINTS` allowlists
+  where the topic is known) plus an ownership-angled second pass
+  (subsidiaries/acquisitions), feeds the results to the LLM, and produces a
+  structured packet — entity description, typed relationships, and sourced
+  claims.
 - **Extraction** (`extractResearch`): audited stage mapping the packet into
   `entities` / `relationships` / `claims` / `sources`, keyed by slug, plus
   structural metrics — logged as `extraction-agent` / `packet_extraction`.
-- **Verification** (`verifyProposal`, advisory by default): runs automatically on every
+- **Verification** (`verifyProposal`, advisory by default): judges claims against
+  EXTRACTED cited-page content (Tavily Extract, query-focused chunks; title+URL
+  fallback), plus deterministic schema/duplicate checks. Runs automatically on every
   new proposal — source presence + publisher diversity, schema validity,
   graph-overlap check, and an LLM judge scoring each claim against its cited
   sources. Emits `verified` / `needs_review` / `rejected` with per-check notes,

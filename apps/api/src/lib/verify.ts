@@ -4,7 +4,8 @@ import { db } from "../db";
 import { proposals, entities, agentRuns } from "../db/schema";
 import { chatJSON, defaultModel } from "./llm";
 import { emitEvent } from "./events";
-import { ENTITY_TYPES, PREDICATES } from "@aintonlyai/shared";
+import { PREDICATES, isEntityType } from "@aintonlyai/shared";
+import { extractUrls } from "./search";
 import { materialize } from "../routes/proposals";
 
 export interface VerifyCheck {
@@ -84,9 +85,7 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
     });
 
     // 3. Schema validity of what materialize() would accept.
-    const badTypes = ents.filter(
-      (e) => e.type && !(ENTITY_TYPES as readonly string[]).includes(e.type),
-    ).length;
+    const badTypes = ents.filter((e) => e.type && !isEntityType(e.type)).length;
     const badPreds = [...rels, ...claims].filter(
       (r) => r.predicate && !(PREDICATES as readonly string[]).includes(r.predicate),
     ).length;
@@ -118,6 +117,9 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
     });
 
     // 5. LLM judgment: is each claim actually backed by its cited sources?
+    // The judge reads EXTRACTED page content (query-focused chunks), not just
+    // titles — falling back to title+URL context when extraction is
+    // unavailable. Bounded: first 6 claims' first URLs, 2 chunks each.
     const supported: boolean[] = claims.map(() => false);
     if (claims.length > 0) {
       const items = claims.slice(0, 25).map((c, i) => ({
@@ -125,10 +127,30 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
         statement: String(c.statement ?? "").slice(0, 500),
         sources: (c.source_urls ?? c.source_ids ?? []).slice(0, 3),
       }));
-      const srcCtx = sources
+      let srcCtx = sources
         .slice(0, 12)
         .map((s, i) => `S${i + 1}: ${s.title ?? ""} ${s.url ?? ""}`)
         .join("\n");
+      try {
+        const citedUrls = items
+          .slice(0, 6)
+          .flatMap((c) => (c.sources ?? []).slice(0, 1))
+          .filter((u) => typeof u === "string" && u.startsWith("http"));
+        const extracted = await extractUrls(
+          [...new Set(citedUrls)],
+          items
+            .slice(0, 6)
+            .map((c) => c.statement)
+            .join(" "),
+        );
+        if (extracted.length > 0) {
+          srcCtx =
+            `EXTRACTED EVIDENCE (quote this when judging):\n` +
+            extracted.map((x) => `EVIDENCE (${x.url}):\n${x.content}`).join("\n\n");
+        }
+      } catch {
+        // extraction is advisory; title context above still applies
+      }
       try {
         const res = await chatJSON<{
           supported: { i: number; supported: boolean; reason: string }[];
@@ -297,12 +319,7 @@ export async function tryAutoPublish(
     const ents: any[] = payload.entities ?? [];
     const rels: any[] = payload.relationships ?? [];
     const claims: any[] = payload.claims ?? [];
-    if (
-      !ents.every(
-        (e) => typeof e.type === "string" && (ENTITY_TYPES as readonly string[]).includes(e.type),
-      )
-    )
-      return null;
+    if (!ents.every((e) => isEntityType(e.type))) return null;
     if (
       ![...rels, ...claims].every(
         (r) =>
