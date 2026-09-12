@@ -13,6 +13,7 @@ import { webhooksRouter } from "./routes/webhooks";
 import { mediaRouter } from "./routes/media";
 import { keysRouter } from "./routes/keys";
 import { exportRouter } from "./routes/export";
+import { adminRouter } from "./routes/admin";
 
 const app = new Hono();
 
@@ -46,6 +47,7 @@ v1.route("/webhooks", webhooksRouter);
 v1.route("/media", mediaRouter);
 v1.route("/keys", keysRouter);
 v1.route("/export", exportRouter);
+v1.route("/admin", adminRouter);
 
 app.route("/api/v1", v1);
 

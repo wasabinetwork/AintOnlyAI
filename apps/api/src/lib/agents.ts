@@ -4,6 +4,7 @@ import { db } from "../db";
 import { proposals, agentRuns, entities, relationships, claims } from "../db/schema";
 import { chatJSON, defaultModel } from "./llm";
 import { webSearch, searchProvider } from "./search";
+import { classifySource, publisherOf } from "./sources";
 import { verifyProposal } from "./verify";
 
 export function slugify(s: string): string {
@@ -214,7 +215,12 @@ export async function extractResearch(packet: ResearchPacket): Promise<Extractio
       const srcUrl = c.source_url;
       const exists = srcList.find((s) => s.url === srcUrl);
       if (srcUrl && !exists) {
-        srcList.push({ url: srcUrl, title: c.source_title ?? "", type: "web" });
+        srcList.push({
+          url: srcUrl,
+          title: c.source_title ?? "",
+          type: classifySource(srcUrl, c.source_title ?? ""),
+          publisher: publisherOf(srcUrl),
+        });
       }
       const tSlug = c.target_name ? slugify(c.target_name) : undefined;
       if (tSlug && !entities.find((x) => x.slug === tSlug)) {

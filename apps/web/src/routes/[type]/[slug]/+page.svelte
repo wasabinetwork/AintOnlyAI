@@ -104,6 +104,7 @@
           <div class="rel">
             <span class="pred">{r.predicate}</span>
             <a href={relUrl(r.object_id)}>{r.object_id.replace("ent_", "")}</a>
+            {#if r.verified}<span class="verified">✓</span>{/if}
             <span style="margin-left:auto; color:var(--muted); font-size:12px;">{Math.round((r.confidence ?? 0) * 100)}%</span>
           </div>
         {/each}
@@ -117,6 +118,7 @@
           <div class="rel">
             <a href={relUrl(r.subject_id)}>{r.subject_id.replace("ent_", "")}</a>
             <span class="pred">{r.predicate}</span>
+            {#if r.verified}<span class="verified">✓</span>{/if}
             <span style="margin-left:auto; color:var(--muted); font-size:12px;">{Math.round((r.confidence ?? 0) * 100)}%</span>
           </div>
         {/each}

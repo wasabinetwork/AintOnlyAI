@@ -95,6 +95,7 @@ export const relationships = pgTable(
     subjectId: text("subject_id").references(() => entities.id),
     predicate: text("predicate").notNull(),
     objectId: text("object_id").references(() => entities.id),
+    verified: boolean("verified").notNull().default(false),
     confidence: numeric("confidence", { precision: 3, scale: 2 }).notNull().default("0"),
     sourceIds: jsonb("source_ids").$type<string[]>().notNull().default([]),
     validFrom: timestamp("valid_from", { withTimezone: true }),

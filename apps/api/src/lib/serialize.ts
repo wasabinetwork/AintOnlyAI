@@ -76,6 +76,7 @@ export function serializeRelationship(r: RelationshipRow) {
     predicate: r.predicate,
     object_id: r.objectId,
     confidence: num(r.confidence),
+    verified: r.verified,
     source_ids: r.sourceIds,
     valid_from: iso(r.validFrom),
     valid_to: iso(r.validTo),

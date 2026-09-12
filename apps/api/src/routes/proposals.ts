@@ -5,22 +5,19 @@ import { db } from "../db";
 import { proposals, entities, relationships, claims, sources, agentRuns, changeEvents } from "../db/schema";
 import { emitEvent } from "../lib/events";
 import { protect } from "../lib/auth";
+import { resolveSourceType, publisherOf } from "../lib/sources";
 import {
   ENTITY_TYPES,
   PREDICATES,
-  SOURCE_TYPES,
   MVP_CATEGORIES,
   type EntityType,
   type Predicate,
-  type SourceType,
 } from "@aintonlyai/shared";
 
 const isEntityType = (t: unknown): t is EntityType =>
   typeof t === "string" && (ENTITY_TYPES as readonly string[]).includes(t);
 const isPredicate = (p: unknown): p is Predicate =>
   typeof p === "string" && (PREDICATES as readonly string[]).includes(p);
-const isSourceType = (t: unknown): t is SourceType =>
-  typeof t === "string" && (SOURCE_TYPES as readonly string[]).includes(t);
 // Canonical taxonomy: only MVP categories are written to the DB. Unknown
 // values are dropped (the original payload stays intact on the proposal row
 // for reviewer inspection). CATEGORY_ALIASES keeps in-flight proposals that
@@ -192,10 +189,10 @@ export async function materialize(payload: any) {
       .insert(sources)
       .values({
         id: sid,
-        type: isSourceType(s.type) ? s.type : "web",
+        type: resolveSourceType(s.type, s.url, s.title),
         title: s.title ?? "",
         url: s.url,
-        publisher: s.publisher ?? "",
+        publisher: s.publisher || publisherOf(s.url),
         reliability: String(s.reliability ?? "0.7"),
       })
       .onConflictDoNothing();
@@ -258,6 +255,7 @@ export async function materialize(payload: any) {
         predicate: r.predicate,
         objectId,
         confidence: String(r.confidence ?? "0.5"),
+        verified: verifiedBatch,
         sourceIds: [],
         validFrom: r.valid_from ?? null,
         validTo: r.valid_to ?? null,

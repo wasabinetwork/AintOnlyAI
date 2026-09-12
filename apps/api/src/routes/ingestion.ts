@@ -23,6 +23,16 @@ const researchSchema = z.object({
 
 ingestionRouter.post("/research", agentAuth("propose"), zValidator("json", researchSchema), async (c) => {
   const body = c.req.valid("json");
+  // Sourceless claims are rejected early: evidence is non-negotiable.
+  const sourceless = (body.claims ?? []).filter(
+    (cl: any) => !((cl.source_urls ?? cl.source_ids ?? []).length),
+  );
+  if (sourceless.length > 0) {
+    return c.json(
+      { error: "sourceless claims rejected", count: sourceless.length },
+      400,
+    );
+  }
   const confidence = (body.findings?.length ?? 0) > 0 ? 0.7 : 0.5;
   const [row] = await db
     .insert(proposals)

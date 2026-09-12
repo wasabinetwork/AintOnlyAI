@@ -63,6 +63,10 @@ export const SOURCE_TYPES = [
   "social_media",
   "conference_presentation",
   "dataset",
+  "industry_report",
+  "procurement_announcement",
+  "job_posting",
+  "dev_community",
 ] as const;
 export type SourceType = (typeof SOURCE_TYPES)[number];
 
@@ -142,6 +146,7 @@ export interface Relationship {
   predicate: Predicate;
   object_id: string;
   confidence: number;
+  verified: boolean;
   source_ids: string[];
   valid_from: string | null;
   valid_to: string | null;

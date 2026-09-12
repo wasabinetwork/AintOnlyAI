@@ -38,7 +38,7 @@ Two credential kinds exist:
 | GET | `/browse/categories` | Categories with counts. |
 | GET | `/browse/relationships` | Relationship list (filter `predicate`, `entity`). |
 | GET | `/browse/claims` | Claims (filter `entity`, `verified`). |
-| GET | `/browse/sources` | Sources. |
+| GET | `/browse/sources` | Sources (typed: `web`, `news_article`, `press_release`, `sec_filing`, `github`, `academic_paper`, `social_media`, `financial_filing`, `industry_report`, `procurement_announcement`, `job_posting`, `dev_community`, … — see `SOURCE_TYPES`). Publisher derived from host. |
 | GET | `/browse/criticality` | Heuristic bottleneck ranking (dependents×2 + customers + verified×3). |
 | GET | `/browse/events` | Public event feed (`?format=rss` default, or `json`). |
 
@@ -95,8 +95,8 @@ Two credential kinds exist:
 Definitions: researched = non-empty description; target period defaults to 30d
 (`?period=` overrides); automation is estimated as the share of entities with
 confidence < 0.8 (no origin column exists yet — see response `methodology`);
-verified-relationships are reported as `null` (relationships carry no verified
-flag yet — schema gap, not estimated). North Star ships two versions: v1 is the
+verified-relationships are counted live (`verified` flag stamped on materialize
+for verified batches; backfilled where evidence supports). North Star ships two versions: v1 is the
 literal PRD product (entities × verified claims × relationships × freshness
 fraction — note entities algebraically cancels, so v1 rewards size over
 curation); **v2** = researched × Laplace-smoothed verified share × connectivity

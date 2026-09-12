@@ -285,6 +285,9 @@ async function computeMetrics(period: number) {
   const relSrc = await one<{ count: string }>(
     sql`SELECT COUNT(*)::int AS count FROM relationships WHERE jsonb_array_length(source_ids) > 0`,
   );
+  const relVer = await one<{ count: string }>(
+    sql`SELECT COUNT(*)::int AS count FROM relationships WHERE verified = true`,
+  );
   const rev = await db.execute(
     sql`SELECT status, COUNT(*)::int AS count FROM proposals GROUP BY status`,
   );
@@ -357,9 +360,7 @@ async function computeMetrics(period: number) {
       automation_pct: total ? Number(agentAdded.count) / total : 0,
       automation_methodology:
         "No origin column exists; estimated as share of entities with confidence < 0.8 (seed baseline clusters ≥ 0.8).",
-      verified_relationships: null,
-      verified_relationships_note:
-        "Relationships carry no verified flag yet (schema gap); count is reported as null rather than estimated.",
+      verified_relationships: Number(relVer.count),
     },
     north_star: {
       entities: total,
@@ -380,7 +381,7 @@ async function computeMetrics(period: number) {
       relevant: "n/a (not separately tracked; categorized entities power discovery surfaces)",
       target_period: `last_researched_at within the last ${period} days (PRD leaves the period undefined)`,
       freshness_sla: "share of entities meeting their next_research_at deadline (7/30/90d tiers by AI adjacency)",
-      verified_relationship: "undefined in PRD; unimplemented pending schema",
+      verified_relationship: "edge approved via a verified proposal batch (stamped on materialize)",
     },
   };
 }
@@ -392,7 +393,11 @@ browseRouter.get("/metrics", async (c) => {
 
 // Metric snapshots table: created on first write (no external migration
 // needed — the API owns its schema here, same as the one-shot remediations).
+// Also carries additive-only column migrations for the same reason.
 async function ensureSnapshotsTable() {
+  await db.execute(sql`
+    ALTER TABLE relationships ADD COLUMN IF NOT EXISTS verified BOOLEAN NOT NULL DEFAULT false
+  `);
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS metric_snapshots (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

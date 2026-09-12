@@ -74,9 +74,9 @@
         <div class="name">Discovery Rate</div>
         <div class="count">{discEnt} ent · {discRel} rels</div>
       </div>
-      <div class="cat-card" title="Relationships carry no verified flag yet — reported as n/a">
+      <div class="cat-card" title="Edges approved via verified proposal batches">
         <div class="name">Verified Rels</div>
-        <div class="count">n/a — schema gap</div>
+        <div class="count">{m.estimates?.verified_relationships ?? 0} verified</div>
       </div>
     </div>
   </div>
