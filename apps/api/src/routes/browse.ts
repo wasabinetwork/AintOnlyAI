@@ -422,11 +422,11 @@ async function computeMetrics(period: number) {
   );
   // Auditability metrics (spec §§10-11): multi-source claims, hashed
   // sources, conflict-flagged proposals.
-  const audit = await one<{ multi: string; hashed: string; srcTotal: string; conflicts: string }>(
+  const audit = await one<{ multi: string; hashed: string; srctotal: string; conflicts: string }>(
     sql`SELECT
       (SELECT COUNT(*)::int FROM claims WHERE jsonb_array_length(source_ids) > 1) AS multi,
       (SELECT COUNT(*)::int FROM sources WHERE content_hash <> '') AS hashed,
-      (SELECT COUNT(*)::int FROM sources) AS srcTotal,
+      (SELECT COUNT(*)::int FROM sources) AS srctotal,
       (SELECT COUNT(*)::int FROM proposals WHERE payload->'verification'->'contradicts' IS NOT NULL AND jsonb_array_length(payload->'verification'->'contradicts') > 0) AS conflicts`,
   );
   const relVer = await one<{ count: string }>(
@@ -491,7 +491,7 @@ async function computeMetrics(period: number) {
       claims_multi_source_pct: totalClaims ? Number(audit.multi) / totalClaims : 0,
       relationships_pct: relTotal ? Number(relSrc.count) / relTotal : 0,
       sources_hashed: Number(audit.hashed),
-      sources_hashed_pct: Number(audit.srcTotal) ? Number(audit.hashed) / Number(audit.srcTotal) : 0,
+      sources_hashed_pct: Number(audit.srctotal) ? Number(audit.hashed) / Number(audit.srctotal) : 0,
       proposals_with_conflicts: Number(audit.conflicts),
     },
     confidence: { entities_avg: Number(ent.avg_conf), claims_avg: Number(clm.avg_conf) },
