@@ -164,9 +164,87 @@ export function buildTypeRouter(type: string) {
   return r;
 }
 
+// POST /api/v1/entities/:slug/merge (admin-only) — consolidate near-duplicates:
+// repoints the loser's relationships, claims, change-events, and events at the
+// winner, unions categories/aliases (plus loser name/slug as aliases), fills
+// empty winner fields from the loser, then deletes the loser. Returns counts.
+entitiesRouter.post("/:id/merge", protect(), async (c) => {
+  const loserSlug = c.req.param("id");
+  if (!loserSlug) return c.json({ error: "missing id" }, 400);
+  const body = await c.req.json().catch(() => ({}));
+  const winnerSlug = body.into;
+  if (!winnerSlug || winnerSlug === loserSlug) {
+    return c.json({ error: "body.into must be a different entity slug" }, 400);
+  }
+  const [loser] = await db
+    .select()
+    .from(entities)
+    .where(or(eq(entities.id, loserSlug), eq(entities.slug, loserSlug)))
+    .limit(1);
+  const [winner] = await db
+    .select()
+    .from(entities)
+    .where(or(eq(entities.id, winnerSlug), eq(entities.slug, winnerSlug)))
+    .limit(1);
+  if (!loser) return c.json({ error: "loser not found" }, 404);
+  if (!winner) return c.json({ error: "winner not found" }, 404);
+  if (loser.id === winner.id) return c.json({ error: "same entity" }, 400);
+
+  let rels = 0;
+  for (const col of [relationships.subjectId, relationships.objectId] as const) {
+    const moved = await db
+      .update(relationships)
+      .set(
+        col === relationships.subjectId
+          ? { subjectId: winner.id }
+          : { objectId: winner.id },
+      )
+      .where(eq(col, loser.id))
+      .returning({ id: relationships.id });
+    rels += moved.length;
+  }
+  let claimsMoved = 0;
+  for (const col of [claims.subjectEntityId, claims.objectEntityId] as const) {
+    const moved = await db
+      .update(claims)
+      .set(
+        col === claims.subjectEntityId
+          ? { subjectEntityId: winner.id }
+          : { objectEntityId: winner.id },
+      )
+      .where(eq(col, loser.id))
+      .returning({ id: claims.id });
+    claimsMoved += moved.length;
+  }
+  await db.delete(changeEvents).where(eq(changeEvents.entityId, loser.id));
+  await db.delete(events).where(eq(events.entityId, loser.id));
+
+  const union = (a: string[], b: string[]) => [...new Set([...a, ...b])];
+  const wCats = winner.categories ?? [];
+  const lCats = loser.categories ?? [];
+  await db
+    .update(entities)
+    .set({
+      categories: union(wCats, lCats),
+      aliases: union(winner.aliases ?? [], [...(loser.aliases ?? []), loser.name, loser.slug]),
+      description: winner.description || loser.description,
+      website: winner.website || loser.website,
+      country: winner.country || loser.country,
+    })
+    .where(eq(entities.id, winner.id));
+  await db.delete(entities).where(eq(entities.id, loser.id));
+  return c.json({
+    loser: loser.slug,
+    winner: winner.slug,
+    merged: true,
+    relationships_repointed: rels,
+    claims_repointed: claimsMoved,
+  });
+});
+
 // DELETE /api/v1/entities/:slug (admin-only) — FK-safe junk removal:
-// relationships, claims, change-events, and events referencing the row go
-// first, then the entity itself. Returns what was removed. No soft-delete:
+// relationships, claims, and change-events referencing the row go first,
+// then the entity itself. Returns what was removed. No soft-delete:
 // deletions are deliberate, confirm-guarded, curator-driven acts.
 entitiesRouter.delete("/:id", protect(), async (c) => {
   const idOrSlug = c.req.param("id");

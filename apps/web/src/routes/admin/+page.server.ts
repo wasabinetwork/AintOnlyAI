@@ -142,6 +142,28 @@ export const actions: Actions = {
       return fail(404, { error: "entity not found" });
     }
   },
+  mergeEntities: async ({ request, platform }) => {
+    const { API, KEY } = config(platform);
+    const f = await request.formData();
+    const loser = f.get("loser")?.toString()?.toLowerCase().trim();
+    const winner = f.get("winner")?.toString()?.toLowerCase().trim();
+    const confirm = f.get("confirm")?.toString();
+    if (!loser || !winner || loser === winner) {
+      return fail(400, { error: "two different slugs required" });
+    }
+    if (confirm !== `${loser}>${winner}`) {
+      return fail(400, { error: "type 'loser>winner' to confirm" });
+    }
+    try {
+      const res = await api<any>(API, KEY, `/api/v1/entities/${encodeURIComponent(loser)}/merge`, {
+        method: "POST",
+        body: JSON.stringify({ into: winner }),
+      });
+      return { merged: res };
+    } catch (e) {
+      return fail(500, { error: e instanceof Error ? e.message : "merge failed" });
+    }
+  },
   deleteEntity: async ({ request, platform }) => {
     const { API, KEY } = config(platform);
     const f = await request.formData();

@@ -27,6 +27,8 @@ Two credential kinds exist:
 | GET | `/companies`, `/projects`, `/technologies`, `/research` | Entities filtered by type. |
 | GET | `/entities/:slug` | Single entity. |
 | GET | `/entities/:slug/relationships` | Incoming + outgoing relationships. |
+| POST | `/entities/:slug/merge` | **Admin.** Merge into `{into}` slug: repoints rels/claims/events, unions categories/aliases, deletes loser. |
+| DELETE | `/entities/:slug` | **Admin.** FK-safe delete (rels, claims, events go first). |
 | GET | `/graph/:entityId` | Relationship graph: `depth` (default 3, max 6), `dir` (`outgoing`/`incoming`/`both`), `predicate` filter, `category` node filter (root always kept). |
 
 ## Browse / search

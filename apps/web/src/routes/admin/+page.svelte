@@ -120,6 +120,30 @@
           Deleted <strong>{form.deleted.slug}</strong> (+{form.deleted.relationships_removed} rels, +{form.deleted.claims_removed} claims).
         </p>
       {/if}
+      {#if form?.merged}
+        <p class="meta" style="margin-top:10px;">
+          Merged <strong>{form.merged.loser}</strong> → <strong>{form.merged.winner}</strong>
+          ({form.merged.relationships_repointed} rels, {form.merged.claims_repointed} claims repointed).
+        </p>
+      {/if}
+      <form method="POST" action="?/mergeEntities" style="display:flex; gap:10px; margin-top:12px; flex-wrap:wrap;">
+        <input
+          name="loser"
+          placeholder="loser slug (absorbed + deleted)"
+          style="flex:1; min-width:140px; background:var(--surface-2); border:1px solid var(--border); color:var(--text); padding:12px 14px; border-radius:10px;"
+        />
+        <input
+          name="winner"
+          placeholder="winner slug (kept)"
+          style="flex:1; min-width:140px; background:var(--surface-2); border:1px solid var(--border); color:var(--text); padding:12px 14px; border-radius:10px;"
+        />
+        <input
+          name="confirm"
+          placeholder="type loser>winner to confirm"
+          style="flex:1; min-width:140px; background:var(--surface-2); border:1px solid var(--border); color:var(--text); padding:12px 14px; border-radius:10px;"
+        />
+        <button class="btn approve">Merge</button>
+      </form>
     </div>
 
     <div class="card">
