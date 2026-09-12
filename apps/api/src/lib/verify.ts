@@ -4,7 +4,7 @@ import { db } from "../db";
 import { proposals, entities, agentRuns } from "../db/schema";
 import { chatJSON, defaultModel } from "./llm";
 import { emitEvent } from "./events";
-import { PREDICATES, isEntityType } from "@aintonlyai/shared";
+import { canonicalPredicate, isEntityType } from "@aintonlyai/shared";
 import { extractUrls } from "./search";
 import { materialize } from "../routes/proposals";
 
@@ -87,7 +87,7 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
     // 3. Schema validity of what materialize() would accept.
     const badTypes = ents.filter((e) => e.type && !isEntityType(e.type)).length;
     const badPreds = [...rels, ...claims].filter(
-      (r) => r.predicate && !(PREDICATES as readonly string[]).includes(r.predicate),
+      (r) => r.predicate && !canonicalPredicate(r.predicate),
     ).length;
     checks.push({
       name: "schema_valid",
@@ -121,6 +121,8 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
     // titles — falling back to title+URL context when extraction is
     // unavailable. Bounded: first 6 claims' first URLs, 2 chunks each.
     const supported: boolean[] = claims.map(() => false);
+    let stances: { i: number; source_url: string; stance: string; reason: string }[] = [];
+    let contradicts: { i: number; j: number; reason: string }[] = [];
     if (claims.length > 0) {
       const items = claims.slice(0, 25).map((c, i) => ({
         i,
@@ -154,6 +156,8 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
       try {
         const res = await chatJSON<{
           supported: { i: number; supported: boolean; reason: string }[];
+          stances: { i: number; source_url: string; stance: string; reason: string }[];
+          contradicts: { i: number; j: number; reason: string }[];
         }>({
           model: defaultModel("verify"),
           role: "verify",
@@ -165,18 +169,41 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
             },
             {
               role: "user",
-              content: `SOURCES:\n${srcCtx}\n\nCLAIMS:\n${JSON.stringify(items)}\n\nReturn JSON: {"supported":[{"i":<claim index>,"supported":true|false,"reason":"<short>"}]} — mark supported=true only if a listed source plausibly backs the statement.`,
+              content: `SOURCES:\n${srcCtx}\n\nCLAIMS:\n${JSON.stringify(items)}\n\nReturn JSON: {"supported":[{"i":<claim index>,"supported":true|false,"reason":"<short>"}],"stances":[{"i":<claim index>,"source_url":"<cited url>","stance":"supports"|"refutes"|"unclear","reason":"<short>"}],"contradicts":[{"i":<claim index>,"j":<claim index>,"reason":"<short>"}]} — mark supported=true only if a listed source plausibly backs the statement; stance=refutes when a cited source CONTRADICTS the claim; contradicts pairs two claims that cannot both be true.`,
             },
           ],
         });
         for (const s of res.supported ?? []) {
           if (s.i >= 0 && s.i < claims.length && s.supported) supported[s.i] = true;
         }
+        // Stance edges (spec §11): per claim↔source support/refute links.
+        stances = (res.stances ?? [])
+          .filter(
+            (t) =>
+              t.i >= 0 &&
+              t.i < claims.length &&
+              ["supports", "refutes", "unclear"].includes(t.stance),
+          )
+          .map((t) => ({ i: t.i, source_url: t.source_url ?? "", stance: t.stance, reason: t.reason ?? "" }));
+        contradicts = (res.contradicts ?? [])
+          .filter(
+            (x) =>
+              x.i >= 0 && x.i < claims.length && x.j >= 0 && x.j < claims.length && x.i !== x.j,
+          )
+          .map((x) => ({ i: x.i, j: x.j, reason: x.reason ?? "" }));
         const n = supported.filter(Boolean).length;
         checks.push({
           name: "claim_support",
           pass: n === claims.length && claims.length > 0,
           detail: `${n}/${claims.length} claims judged supported by cited sources`,
+        });
+        checks.push({
+          name: "conflicts",
+          pass: contradicts.length === 0,
+          detail:
+            contradicts.length === 0
+              ? "no claim↔claim contradictions"
+              : `${contradicts.length} contradiction(s): ${contradicts.map((x) => `#${x.i}↔#${x.j}`).join(", ")}`,
         });
       } catch (e) {
         checks.push({
@@ -190,7 +217,7 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
     }
 
     // Verdict: rejected only when there is nothing verifiable at all;
-    // verified requires clean schema + full claim support.
+    // verified requires clean schema + full claim support + zero conflicts.
     const supportedCount = supported.filter(Boolean).length;
     let verdict: VerifyVerdict;
     if (claims.length > 0 && supportedCount === 0 && sources.length === 0) {
@@ -198,7 +225,8 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
     } else if (
       checks.find((c) => c.name === "sources")?.pass &&
       checks.find((c) => c.name === "schema_valid")?.pass &&
-      checks.find((c) => c.name === "claim_support")?.pass
+      checks.find((c) => c.name === "claim_support")?.pass &&
+      contradicts.length === 0
     ) {
       verdict = "verified";
     } else {
@@ -219,16 +247,34 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
       tier,
       checks,
       supportedClaims: supportedIndexes,
+      stances,
+      contradicts,
       ranAt: new Date().toISOString(),
       runId,
     };
-    // Confidence, PRD §22-lite: supported share × source depth × diversity.
+    // Confidence, PRD §22-lite: supported share × diversity × depth × source
+    // reliability × recency. Reliability = mean source reliability prior;
+    // recency = share of sources published within 365 days (undated = 0.5).
     const supportedFrac = claims.length ? supportedCount / claims.length : 0;
+    const relScores = sources.map((s) => Number(s.reliability ?? 0.55)).filter((n) => Number.isFinite(n));
+    const avgRel = relScores.length ? relScores.reduce((a, b) => a + b, 0) / relScores.length : 0.5;
+    const nowMs = Date.now();
+    const recency =
+      sources.length > 0
+        ? sources.reduce((a, s) => {
+            if (!s.published_at) return a + 0.5;
+            const t = new Date(s.published_at).getTime();
+            if (Number.isNaN(t)) return a + 0.5;
+            return a + (nowMs - t < 365 * 86400000 ? 1 : 0.3);
+          }, 0) / sources.length
+        : 0;
     const conf =
       Math.round(
-        (0.5 * supportedFrac +
-          0.3 * (Math.min(hosts.size, 4) / 4) +
-          0.2 * (sources.length > 0 ? 1 : 0)) *
+        (0.4 * supportedFrac +
+          0.2 * (Math.min(hosts.size, 4) / 4) +
+          0.1 * (sources.length > 0 ? 1 : 0) +
+          0.2 * avgRel +
+          0.1 * recency) *
           100,
       ) / 100;
     // Surgical jsonb_set (not whole-payload rewrite): the scan flow patches
@@ -289,8 +335,9 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
 // 1. proposal still pending, 2. verification verdict === "verified",
 // 3. announcement-sourced (announcement_watch research or press/news source),
 // 4. ≥2 independent publishers, 5. closure-clean (valid types/predicates,
-//    every rel/claim endpoint selected-or-already-in-DB, so no new stubs).
-// Returns the receipt on publish, null otherwise. Never throws.
+//    every rel/claim endpoint selected-or-already-in-DB, so no new stubs),
+// 6. zero recorded claim↔claim contradictions. Returns the receipt on
+//    publish, null otherwise. Never throws.
 export async function tryAutoPublish(
   proposalId: string,
 ): Promise<{ at: string; reason: string } | null> {
@@ -299,6 +346,7 @@ export async function tryAutoPublish(
     if (!row || row.status !== "pending") return null;
     const payload = (row.payload ?? {}) as any;
     if (payload?.verification?.verdict !== "verified") return null;
+    if ((payload?.verification?.contradicts ?? []).length > 0) return null;
     const srcs: any[] = payload.sources ?? [];
     const announced =
       row.researchType === "announcement_watch" ||
@@ -321,10 +369,7 @@ export async function tryAutoPublish(
     const claims: any[] = payload.claims ?? [];
     if (!ents.every((e) => isEntityType(e.type))) return null;
     if (
-      ![...rels, ...claims].every(
-        (r) =>
-          !r.predicate || (PREDICATES as readonly string[]).includes(r.predicate),
-      )
+      ![...rels, ...claims].every((r) => !r.predicate || canonicalPredicate(r.predicate))
     )
       return null;
     const selSlugs = new Set(

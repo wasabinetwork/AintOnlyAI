@@ -1,13 +1,14 @@
 <script lang="ts">
   import type { PageData, ActionData } from "./$types";
-  import { ENTITY_TYPES, PREDICATES } from "@aintonlyai/shared";
+  import { ENTITY_TYPES, canonicalPredicate } from "@aintonlyai/shared";
   export let data: PageData;
   export let form: ActionData;
 
   const isKnownType = (t: unknown): boolean =>
     typeof t === "string" && (ENTITY_TYPES as readonly string[]).includes(t);
-  const isKnownPred = (p: unknown): boolean =>
-    typeof p === "string" && (PREDICATES as readonly string[]).includes(p);
+  // Aliases accepted (DEVELOPED → DEVELOPS); truly unknown predicates are
+  // rejected at materialize with an itemized reason — never coerced.
+  const isKnownPred = (p: unknown): boolean => canonicalPredicate(p) !== undefined;
   // Heuristic near-duplicate match: substring (min length 4) or token-level
   // edit distance ≤ 2. Deliberately conservative to avoid false alarms.
   function normTok(s: string): string {
@@ -187,6 +188,14 @@
               <span class="meta">{chk.detail}</span>
             </div>
           {/each}
+          {#if (v.contradicts ?? []).length > 0}
+            <div class="rel" style="border-color:#e74c3c;">
+              <span>⚠ {(v.contradicts ?? []).length} contradiction(s) — Tier-A auto-publish blocked</span>
+            </div>
+            {#each v.contradicts ?? [] as x}
+              <div class="meta">claim #{x.i} ↔ claim #{x.j}: {x.reason}</div>
+            {/each}
+          {/if}
         </div>
       {:else if p.status === "pending"}
         <div class="card"><p class="meta">Verification running… refresh shortly.</p></div>
@@ -347,9 +356,14 @@
             <span>
               {nameOf(r.subject_slug)} <strong>{r.predicate}</strong> {nameOf(r.object_slug)}
               {#if !isKnownPred(r.predicate)}
-                <span class="meta"> · invalid predicate, skipped on approve</span>
+                <span class="meta"> · invalid predicate, rejected on approve (not coerced)</span>
               {:else if selR[idx] && !relKept[idx]}
                 <span class="meta"> · dropped: endpoint not selected</span>
+              {/if}
+              {#if (r.source_urls ?? r.source_ids ?? []).length > 0}
+                <span class="meta"> · {(r.source_urls ?? r.source_ids ?? []).length} source(s) attached</span>
+              {:else}
+                <span class="meta"> · no sources attached</span>
               {/if}
             </span>
             <span class="pred">{r.confidence ?? "—"}</span>
@@ -375,12 +389,22 @@
               style="margin-top:4px;"
             />
             <div style="flex:1;">
-              <div>{c.statement}</div>
+              <div>
+                {c.statement}
+                {#if (payload.verification?.supportedClaims ?? []).includes(idx)}
+                  <span class="verified">✓ supported</span>
+                {/if}
+              </div>
+              {#if c.object_text}<div class="meta">→ literal: {c.object_text}</div>{/if}
               <div class="meta">
                 {c.predicate ?? "ENABLES"} · conf {c.confidence ?? "—"}
+                {#if c.predicate != null && !isKnownPred(c.predicate)}
+                  · invalid predicate, rejected on approve (not coerced)
+                {/if}
                 {#if selC[idx] && !claimKept[idx]}
                   · dropped: endpoint not selected
                 {/if}
+                · {(c.source_urls ?? c.source_ids ?? []).length} source(s)
                 {#if (c.source_urls ?? []).length > 0}
                   · <a style="color:var(--accent);" href={c.source_urls[0]} target="_blank" rel="noreferrer">source</a>
                 {/if}
@@ -398,6 +422,11 @@
           {#each sources as s}
             <div class="rel">
               <span>{s.title || s.url}</span>
+              <span class="meta">
+                {#if s.type} · {String(s.type).replace(/_/g, " ")}{/if}
+                {#if s.publisher} · {s.publisher}{/if}
+                {#if s.reliability} · rel {Math.round(s.reliability * 100)}%{/if}
+              </span>
               {#if s.url}
                 <a class="meta" style="color:var(--accent);" href={s.url} target="_blank" rel="noreferrer">open</a>
               {/if}
@@ -431,5 +460,9 @@
   .reject {
     border-color: #e74c3c;
     color: #e74c3c;
+  }
+  .verified {
+    color: var(--green);
+    font-size: 12px;
   }
 </style>

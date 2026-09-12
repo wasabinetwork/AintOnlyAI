@@ -55,15 +55,28 @@ interface ResearchPacket {
     // infrastructure spending without necessarily being an AI company.
     ai_revenue_exposure?: string;
   };
-  relationships: { predicate: string; target_name: string; target_type: string; confidence: number }[];
+  relationships: {
+    predicate: string;
+    target_name: string;
+    target_type: string;
+    confidence: number;
+    source_urls?: string[];
+    valid_from?: string | null;
+    valid_to?: string | null;
+  }[];
   claims: {
     statement: string;
     predicate?: string;
     target_name?: string;
+    // Literal object value when the claim's object is NOT an entity
+    // (e.g. "100MW") — object_entity_id XOR object_text discipline.
+    object_text?: string | null;
     confidence: number;
     source_url: string;
     source_title: string;
     source_date?: string;
+    valid_from?: string | null;
+    valid_to?: string | null;
   }[];
 }
 
@@ -148,7 +161,8 @@ Return JSON:
   "entity": { "name","type" (one of: ${TYPE_LIST}), "description", "website", "country", "founded" (number or null), "categories" (array of: ${CATEGORY_LIST}; prefer "cloud" over "data_centers" for hyperscalers/GPU clouds, never use legacy construction/logistics/cooling/materials for new rows), "subcategories" (array of sub-area slugs for the chosen categories, e.g. compute -> ["gpus"], data_centers -> ["hyperscale"]; free-form allowed ONLY under "emerging_technologies"), "ticker" (or null), plus ONLY for facility/data_center/energy_project/fab subjects: "site", "city", "coordinates", "capacity_mw" (number or null), "capacity_status" (announced|planned|operational or null), "construction_partners" (array), "power_suppliers" (array), "financing" ({amount, round, lenders}), plus for ANY subject "ai_revenue_exposure" (one line on how it benefits from AI infrastructure spending, or null) },
   "relationships": [ { "predicate" (SUPPLIES|USES|DEPENDS_ON|COMPETES_WITH|PARTNERS_WITH|OWNS|OPERATES|DEVELOPS|MANUFACTURES|INVESTS_IN|ACQUIRED|FUNDED_BY|ENABLES|USED_BY|CONSUMES), "target_name", "target_type" (one of: ${TYPE_LIST}), "confidence" (0-1) } ],
   Use CONSUMES whenever a data center, fab, or facility consumes electricity, power, water, or cooling from an energy/utility provider (e.g. "Equinix CONSUMES Constellation Energy"). Prefer CONSUMES over DEPENDS_ON for consumption flows.
-  "claims": [ { "statement", "predicate" (optional), "target_name" (optional), "confidence" (0-1), "source_url", "source_title", "source_date" (publication date if known, or null) } ]
+  "claims": [ { "statement", "predicate" (optional, one of the predicates above), "target_name" (optional — the object ENTITY; omit when the object is a literal value), "object_text" (optional — literal object value like "100MW" when there is no target entity), "confidence" (0-1), "source_url", "source_title", "source_date" (publication date if known, or null), "valid_from"/"valid_to" (optional ISO dates bounding when the claim holds) } ],
+  Relationships may carry "source_urls" (array), "valid_from", "valid_to" (optional).
 }`;
 
   const packet = await chatJSON<ResearchPacket>({
@@ -254,6 +268,9 @@ export async function extractResearch(packet: ResearchPacket): Promise<Extractio
         object_slug: tSlug,
         predicate: r.predicate,
         confidence: r.confidence ?? 0.6,
+        ...(r.source_urls?.length ? { source_urls: r.source_urls } : {}),
+        ...(r.valid_from ? { valid_from: r.valid_from } : {}),
+        ...(r.valid_to ? { valid_to: r.valid_to } : {}),
       });
     }
 
@@ -280,6 +297,9 @@ export async function extractResearch(packet: ResearchPacket): Promise<Extractio
         statement: c.statement,
         confidence: c.confidence ?? 0.6,
         source_urls: srcUrl ? [srcUrl] : [],
+        ...(c.object_text ? { object_text: c.object_text } : {}),
+        ...(c.valid_from ? { valid_from: c.valid_from } : {}),
+        ...(c.valid_to ? { valid_to: c.valid_to } : {}),
       });
     }
 

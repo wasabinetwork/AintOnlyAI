@@ -3,6 +3,7 @@ import { randomUUID } from "crypto";
 import { db } from "../db";
 import { entities, relationships, claims, sources } from "../db/schema";
 import type { EntityType, Predicate, SourceType } from "@aintonlyai/shared";
+import { contentHashFor, reliabilityFor } from "../lib/sources";
 
 interface SeedEntity {
   slug: string;
@@ -749,6 +750,7 @@ async function main() {
           subjectId: id,
           predicate: r.predicate,
           objectId: targetId,
+          agentId: "seed",
           confidence: String(r.confidence),
           sourceIds: [],
         })
@@ -771,7 +773,8 @@ async function main() {
             title: cl.sourceTitle,
             url: cl.sourceUrl,
             publisher: "",
-            reliability: String(cl.confidence),
+            contentHash: contentHashFor(cl.sourceUrl, cl.sourceTitle),
+            reliability: String(reliabilityFor(cl.sourceType)),
           })
           .onConflictDoNothing();
         sourceIdByUrl.set(cl.sourceUrl, sourceId);

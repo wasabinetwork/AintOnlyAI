@@ -1,22 +1,22 @@
 import { Hono } from "hono";
-import { eq, and, desc } from "drizzle-orm";
+import { eq, and, desc, inArray } from "drizzle-orm";
 import { randomUUID } from "crypto";
 import { db } from "../db";
 import { proposals, entities, relationships, claims, sources, agentRuns, changeEvents } from "../db/schema";
 import { emitEvent } from "../lib/events";
 import { protect, agentAuth } from "../lib/auth";
-import { resolveSourceType, publisherOf } from "../lib/sources";
+import { resolveSourceType, publisherOf, reliabilityFor, normalizeUrl, contentHashFor } from "../lib/sources";
+
+export { normalizeUrl, contentHashFor };
 import { ensureSchemaColumns } from "./browse";
 import {
-  PREDICATES,
   isEntityType,
+  canonicalPredicate,
   canonicalCategories,
   canonicalSubcategories,
-  type Predicate,
 } from "@aintonlyai/shared";
 
-const isPredicate = (p: unknown): p is Predicate =>
-  typeof p === "string" && (PREDICATES as readonly string[]).includes(p);
+
 // Canonical taxonomy comes from @aintonlyai/shared (TAXONOMY +
 // canonicalCategories/canonicalSubcategories): aliases resolve retired names,
 // unknown top-level values are dropped (original payload stays intact on the
@@ -42,6 +42,14 @@ export function slugify(s: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 80);
+}
+
+// Honest temporality: a valid_from/to the payload can't date-parse (or never
+// states) stays NULL — never the materialize timestamp.
+export function parseValidDate(v: unknown): Date | null {
+  if (typeof v !== "string" || !v) return null;
+  const t = new Date(v);
+  return Number.isNaN(t.getTime()) ? null : t;
 }
 
 // Materialize a proposal's payload into the canonical DB.
@@ -271,25 +279,48 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
     await emitEvent("entity.created", id, { name: e.name });
   }
 
-  // 2. sources
+  // 2. sources — first-class and deduplicated.
+  // - Normalized URL (host case, tracking params, trailing slash) so the same
+  //   article cited by two proposals yields ONE source row (cross-proposal
+  //   dedup against existing rows, not just per-payload).
+  // - content_hash = sha256(normalized_url|title): the auditability anchor.
+  // - reliability = explicit value, else the v1 type prior (replaces the old
+  //   blanket 0.7).
   const sourceByUrl = new Map<string, string>();
-  for (const s of payload?.sources ?? []) {
+  const payloadSources: any[] = payload?.sources ?? [];
+  const payloadUrls = [...new Set(payloadSources.map((s) => s?.url).filter(Boolean))].slice(0, 200);
+  const existingSources =
+    payloadUrls.length > 0
+      ? await db.select({ id: sources.id, url: sources.url }).from(sources).where(inArray(sources.url, payloadUrls))
+      : [];
+  const existingByUrl = new Map(existingSources.map((r) => [normalizeUrl(r.url), r.id]));
+  for (const s of payloadSources) {
     if (!s?.url) continue;
-    if (sourceByUrl.has(s.url)) continue;
-    const sid = `src_${randomUUID().slice(0, 10)}`;
+    const nurl = normalizeUrl(s.url);
+    if (sourceByUrl.has(nurl)) continue;
+    const reused = existingByUrl.get(nurl);
+    if (reused) {
+      sourceByUrl.set(nurl, reused);
+      sourceByUrl.set(s.url, reused);
+      continue;
+    }
+    const sid = `src_${randomUUID()}`;
+    const resolvedType = resolveSourceType(s.type, s.url, s.title);
     const publishedAt = s.published_at ? new Date(s.published_at) : undefined;
     await db
       .insert(sources)
       .values({
         id: sid,
-        type: resolveSourceType(s.type, s.url, s.title),
+        type: resolvedType,
         title: s.title ?? "",
         url: s.url,
         publisher: s.publisher || publisherOf(s.url),
         publishedAt: publishedAt && !Number.isNaN(publishedAt.getTime()) ? publishedAt : undefined,
-        reliability: String(s.reliability ?? "0.7"),
+        contentHash: contentHashFor(s.url, s.title ?? ""),
+        reliability: String(s.reliability ?? reliabilityFor(resolvedType)),
       })
       .onConflictDoNothing();
+    sourceByUrl.set(nurl, sid);
     sourceByUrl.set(s.url, sid);
     await emitEvent("source.added", null, { url: s.url });
   }
@@ -339,32 +370,55 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
     return id;
   }
 
+  // Reject-with-visibility: every skipped item is recorded with its index
+  // and reason and returned to the caller (approve endpoints surface the
+  // counts; nothing is silently dropped or coerced anymore).
+  const dropped: { kind: string; index: number; reason: string }[] = [];
+
   // 3. relationships (slug-based)
   const insertedRels: { id: string; subjectId: string; objectId: string }[] = [];
-  for (const r of payload?.relationships ?? []) {
-    if (!isPredicate(r.predicate)) continue;
+  const payloadRels: any[] = payload?.relationships ?? [];
+  for (let ri = 0; ri < payloadRels.length; ri++) {
+    const r = payloadRels[ri];
+    const pred = canonicalPredicate(r.predicate);
+    if (!pred) {
+      dropped.push({ kind: "relationship", index: ri, reason: `invalid predicate: ${r.predicate}` });
+      continue;
+    }
     const subjectId = await ensureEntity(r.subject_slug ?? r.subject_id);
     const objectId = await ensureEntity(r.object_slug ?? r.object_id);
-    if (!subjectId || !objectId) continue;
+    if (!subjectId || !objectId) {
+      dropped.push({ kind: "relationship", index: ri, reason: "unresolved endpoint (no declared type)" });
+      continue;
+    }
+    // Direct evidence first (payload.relationships[].source_urls|source_ids),
+    // claim-endpoint backfill in step 5 stays as supplement.
+    const relSourceIds = (r.source_urls ?? r.source_ids ?? [])
+      .map((u: string) => sourceByUrl.get(u) ?? sourceByUrl.get(normalizeUrl(u)) ?? u)
+      .filter(Boolean);
     const relId = r.id ?? `rel_${randomUUID()}`;
+    const relValidFrom = parseValidDate(r.valid_from);
+    const relValidTo = parseValidDate(r.valid_to);
     await db
       .insert(relationships)
       .values({
         id: relId,
         subjectId,
-        predicate: r.predicate,
+        predicate: pred,
         objectId,
         confidence: String(r.confidence ?? "0.5"),
         verified: verifiedBatch,
-        sourceIds: [],
-        validFrom: r.valid_from ? new Date(r.valid_from) : new Date(),
-        validTo: r.valid_to ? new Date(r.valid_to) : null,
+        agentId: opts?.agentId ?? r.agent_id ?? null,
+        sourceIds: relSourceIds,
+        validFrom: relValidFrom,
+        validTo: relValidTo,
       })
       .onConflictDoNothing();
     insertedRels.push({ id: relId, subjectId, objectId });
     await emitEvent("relationship.created", subjectId, {
       object_id: objectId,
-      predicate: r.predicate,
+      predicate: pred,
+      agent_id: opts?.agentId ?? r.agent_id ?? null,
     });
   }
 
@@ -373,19 +427,31 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
   // relationships between the same endpoints (rels otherwise land sourceless).
   const sourcesByEndpoints = new Map<string, Set<string>>();
   const sourcesBySubjectSlug = new Map<string, Set<string>>();
-  for (const c of payload?.claims ?? []) {
+  const payloadClaims: any[] = payload?.claims ?? [];
+  for (let ci = 0; ci < payloadClaims.length; ci++) {
+    const c = payloadClaims[ci];
     const subjectId = await ensureEntity(c.subject_slug ?? c.subject_id);
-    if (!subjectId || !c.statement) continue;
+    if (!subjectId || !c.statement) {
+      dropped.push({ kind: "claim", index: ci, reason: !c.statement ? "empty statement" : "unresolved subject" });
+      continue;
+    }
+    // No coercion: an invalid claim predicate is rejected with its reason,
+    // never silently rewritten to ENABLES.
+    const claimPred = c.predicate == null ? null : canonicalPredicate(c.predicate);
+    if (c.predicate != null && !claimPred) {
+      dropped.push({ kind: "claim", index: ci, reason: `invalid predicate: ${c.predicate}` });
+      continue;
+    }
     const objectId = await ensureEntity(c.object_slug ?? c.object_id);
     const sourceIds = (c.source_urls ?? c.source_ids ?? [])
-      .map((u: string) => sourceByUrl.get(u) ?? u)
+      .map((u: string) => sourceByUrl.get(u) ?? sourceByUrl.get(normalizeUrl(u)) ?? u)
       .filter(Boolean);
     await db
       .insert(claims)
       .values({
         id: c.id ?? `clm_${randomUUID()}`,
         subjectEntityId: subjectId,
-        predicate: isPredicate(c.predicate) ? c.predicate : "ENABLES",
+        predicate: claimPred,
         objectEntityId: objectId ?? null,
         objectText: c.object_text ?? null,
         statement: c.statement,
@@ -393,8 +459,8 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
         verified: c.verified ?? false,
         agentId: opts?.agentId ?? c.agent_id ?? null,
         sourceIds,
-        validFrom: c.valid_from ? new Date(c.valid_from) : new Date(),
-        validTo: c.valid_to ? new Date(c.valid_to) : null,
+        validFrom: parseValidDate(c.valid_from),
+        validTo: parseValidDate(c.valid_to),
       })
       .onConflictDoNothing();
     if (objectId && sourceIds.length > 0) {
@@ -437,6 +503,12 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
       .set({ sourceIds: [...srcs] })
       .where(eq(changeEvents.id, t.eventId));
   }
+
+  return {
+    entities: idBySlug.size,
+    relationships: insertedRels.length,
+    dropped,
+  };
 }
 
 proposalsRouter.get("/", async (c) => {
@@ -465,12 +537,12 @@ proposalsRouter.post("/:id/approve", protect(), async (c) => {
   if (row.status !== "pending") {
     return c.json({ id, status: row.status, error: "proposal is closed" }, 409);
   }
-  await materialize(row.payload, { agentId: row.agentId });
+  const report = await materialize(row.payload, { agentId: row.agentId });
   await db
     .update(proposals)
     .set({ status: "published", reviewedAt: new Date() })
     .where(eq(proposals.id, id));
-  return c.json({ id, status: "published" });
+  return c.json({ id, status: "published", materialize: report });
 });
 
 proposalsRouter.post("/:id/approve-selected", protect(), async (c) => {
@@ -522,7 +594,7 @@ proposalsRouter.post("/:id/approve-selected", protect(), async (c) => {
   const subSources = allSources.filter(
     (s) => (s.url && usedUrls.has(s.url)) || usedUrls.has(s.id),
   );
-  await materialize(
+  const report = await materialize(
     {
       entities: subEntities,
       relationships: subRels,
@@ -547,6 +619,7 @@ proposalsRouter.post("/:id/approve-selected", protect(), async (c) => {
       relationships: ri.length - subRels.length,
       claims: ci.length - subClaims.length,
     },
+    materialize_dropped: report.dropped,
   });
 });
 

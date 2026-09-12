@@ -37,8 +37,12 @@ Two credential kinds exist:
 | GET | `/browse/search?q=` | Keyword search across entity name/description/categories (entities only). |
 | GET | `/browse/categories` | Categories with counts. |
 | GET | `/browse/relationships` | Relationship list (filter `predicate`, `entity`). |
+| GET | `/browse/relationships/:id` | One relationship as a provenance-bearing record: endpoints + evidence + validity + agent. |
 | GET | `/browse/claims` | Claims (filter `entity`, `verified`). |
+| GET | `/browse/claims/:id` | One claim with its evidence chain (Claim → Evidence → Confidence). |
 | GET | `/browse/sources` | Sources (typed: `web`, `news_article`, `press_release`, `sec_filing`, `github`, `academic_paper`, `social_media`, `financial_filing`, `industry_report`, `procurement_announcement`, `job_posting`, `dev_community`, … — see `SOURCE_TYPES`). Publisher derived from host. |
+| GET | `/browse/sources/:id` | One source with everything citing it (claims + relationships). |
+| POST | `/browse/sources/backfill` | **Admin.** Fill empty `content_hash` + default `reliability` on existing rows (`?limit`, default 500). |
 | GET | `/browse/criticality` | Heuristic bottleneck ranking (dependents×2 + customers + verified×3). |
 | GET | `/browse/events` | Public event feed (`?format=rss` default, or `json`). |
 
@@ -96,6 +100,27 @@ Two credential kinds exist:
 | GET | `/browse/queues` | Operational research queues (stale, low-confidence, orphans, unverified). |
 | GET | `/browse/change-events` | Field-level change history. |
 
+## Provenance model (spec §§9–11)
+- **Relationships are addressable records** (`/browse/relationships/:id`) with
+  endpoints, `agent_id`, confidence, `source_ids`, and `valid_from/to`.
+  Predicates are canonicalized (`DEVELOPED` → `DEVELOPS`); unknown predicates
+  are **rejected with an itemized reason** — never silently dropped (rels) or
+  coerced to `ENABLES` (claims). Approve responses include a `materialize`
+  report (`{entities, relationships, dropped[]}`).
+- **Sources are first-class**: `{id, type, title, url, publisher,
+  published_at, retrieved_at, content_hash, reliability}`. Types are snake_case
+  canonical (`company_filing` aliases to `sec_filing`); reliability defaults to
+  a per-type v1 prior (filings/academic ≈ 0.9, social ≈ 0.5) instead of a
+  blanket 0.7; rows dedup by normalized URL across proposals.
+- **Claims carry stances**: the verify judge emits per claim↔source
+  `supports/refutes/unclear` stances plus claim↔claim `contradicts` pairs,
+  persisted on `payload.verification`. Any contradiction forces `needs_review`
+  and blocks Tier-A auto-publish. Claim objects use entity-link XOR literal
+  `object_text` (e.g. `"100MW"`).
+- Entity delete cascades emit `relationship.removed` / `claim.changed`
+  (removed) events — no silent row loss. `valid_from/to` stay NULL when the
+  evidence doesn't date them (never the materialize timestamp).
+
 Definitions: researched = non-empty description; target period defaults to 30d
 (`?period=` overrides); automation is estimated as the share of entities with
 confidence < 0.8 (no origin column exists yet — see response `methodology`);
@@ -105,7 +130,9 @@ literal PRD product (entities × verified claims × relationships × freshness
 fraction — note entities algebraically cancels, so v1 rewards size over
 curation); **v2** = researched × Laplace-smoothed verified share × connectivity
 (capped at 5, orphan-penalized) × SLA freshness share (deadlines met), which
-junk stubs dilute instead of inflate. `POST /browse/metrics/snapshot`
+junk stubs dilute instead of inflate. The `evidence` bucket also reports
+`claims_multi_source(_pct)`, `sources_hashed(_pct)`, and
+`proposals_with_conflicts` (spec §§10–11 auditability). `POST /browse/metrics/snapshot`
 (protected) persists a row for trend history (nightly after the monitor run);
 `GET /browse/metrics/history?days=90` reads it back. Nothing auto-publishes:
 review counts reflect the human gate.

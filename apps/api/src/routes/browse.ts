@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { eq, and, sql, desc } from "drizzle-orm";
+import { eq, and, sql, desc, inArray } from "drizzle-orm";
 import { db } from "../db";
 import { entities, relationships, claims, sources, changeEvents, metricSnapshots, events } from "../db/schema";
 import { protect } from "../lib/auth";
@@ -9,6 +9,7 @@ import {
   serializeRelationship,
   serializeEntity,
 } from "../lib/serialize";
+import { contentHashFor, reliabilityFor } from "../lib/sources";
 
 export const browseRouter = new Hono();
 
@@ -65,6 +66,26 @@ browseRouter.get("/relationships", async (c) => {
   return c.json({ count: rows.length, results: rows.map(serializeRelationship) });
 });
 
+// GET /api/v1/relationships/:id — a relationship as an addressable,
+// provenance-bearing record (spec §9): endpoints + evidence + validity.
+browseRouter.get("/relationships/:id", async (c) => {
+  const id = c.req.param("id");
+  const [row] = await db.select().from(relationships).where(eq(relationships.id, id)).limit(1);
+  if (!row) return c.json({ error: "not found" }, 404);
+  const relSrcIds = (row.sourceIds ?? []) as string[];
+  const [subj, object, srcs] = await Promise.all([
+    db.select().from(entities).where(eq(entities.id, row.subjectId!)).limit(1),
+    db.select().from(entities).where(eq(entities.id, row.objectId!)).limit(1),
+    relSrcIds.length ? db.select().from(sources).where(inArray(sources.id, relSrcIds)) : [],
+  ]);
+  return c.json({
+    ...serializeRelationship(row),
+    subject: subj[0] ? serializeEntity(subj[0]) : null,
+    object: object[0] ? serializeEntity(object[0]) : null,
+    sources: srcs.map(serializeSource),
+  });
+});
+
 // GET /api/v1/claims?subject=&predicate=&verified=
 browseRouter.get("/claims", async (c) => {
   const conditions = [];
@@ -81,6 +102,28 @@ browseRouter.get("/claims", async (c) => {
   return c.json({ count: rows.length, results: rows.map(serializeClaim) });
 });
 
+// GET /api/v1/claims/:id — claim with its evidence chain
+// (Claim → Evidence → Confidence, spec §11).
+browseRouter.get("/claims/:id", async (c) => {
+  const id = c.req.param("id");
+  const [row] = await db.select().from(claims).where(eq(claims.id, id)).limit(1);
+  if (!row) return c.json({ error: "not found" }, 404);
+  const claimSrcIds = (row.sourceIds ?? []) as string[];
+  const [subj, object, srcs] = await Promise.all([
+    db.select().from(entities).where(eq(entities.id, row.subjectEntityId!)).limit(1),
+    row.objectEntityId
+      ? db.select().from(entities).where(eq(entities.id, row.objectEntityId)).limit(1)
+      : [],
+    claimSrcIds.length ? db.select().from(sources).where(inArray(sources.id, claimSrcIds)) : [],
+  ]);
+  return c.json({
+    ...serializeClaim(row),
+    subject: subj[0] ? serializeEntity(subj[0]) : null,
+    object: (object as any[])[0] ? serializeEntity((object as any[])[0]) : null,
+    sources: srcs.map(serializeSource),
+  });
+});
+
 // GET /api/v1/sources?type=
 browseRouter.get("/sources", async (c) => {
   const type = c.req.query("type");
@@ -90,6 +133,51 @@ browseRouter.get("/sources", async (c) => {
     .where(type ? eq(sources.type, type) : undefined)
     .limit(200);
   return c.json({ count: rows.length, results: rows.map(serializeSource) });
+});
+
+// GET /api/v1/sources/:id — source with everything that cites it
+// (auditability: which claims/relationships rest on this evidence).
+browseRouter.get("/sources/:id", async (c) => {
+  const id = c.req.param("id");
+  const [row] = await db.select().from(sources).where(eq(sources.id, id)).limit(1);
+  if (!row) return c.json({ error: "not found" }, 404);
+  const [citingClaims, citingRels] = await Promise.all([
+    db.execute(sql`SELECT id, statement FROM claims WHERE source_ids @> to_jsonb(ARRAY[${id}]) LIMIT 100`),
+    db.execute(sql`SELECT id, predicate FROM relationships WHERE source_ids @> to_jsonb(ARRAY[${id}]) LIMIT 100`),
+  ]);
+  const rowsOf = (r: unknown) => ((r as any).rows ?? r) as any[];
+  return c.json({
+    ...serializeSource(row),
+    cited_by: {
+      claims: rowsOf(citingClaims),
+      relationships: rowsOf(citingRels),
+    },
+  });
+});
+
+// POST /api/v1/sources/backfill (admin-only) — one-off auditability
+// backfill: fills empty content_hash + default reliability on existing
+// source rows using the same v1 rules as materialize. Bounded per call.
+browseRouter.post("/sources/backfill", protect(), async (c) => {
+  await ensureSchemaColumns();
+  const limit = Math.min(Number(c.req.query("limit") ?? 500), 2000);
+  const rows = await db
+    .select({ id: sources.id, url: sources.url, title: sources.title, type: sources.type })
+    .from(sources)
+    .where(sql`${sources.contentHash} = ''`)
+    .limit(limit);
+  let updated = 0;
+  for (const r of rows) {
+    await db
+      .update(sources)
+      .set({
+        contentHash: contentHashFor(r.url, r.title ?? ""),
+        reliability: String(reliabilityFor(r.type ?? "web")),
+      })
+      .where(eq(sources.id, r.id));
+    updated++;
+  }
+  return c.json({ updated, remaining_hint: rows.length === limit ? "more remain, call again" : "done" });
 });
 
 // GET /api/v1/category-growth?window=30d — new entities per category inside
@@ -332,6 +420,15 @@ async function computeMetrics(period: number) {
   const relSrc = await one<{ count: string }>(
     sql`SELECT COUNT(*)::int AS count FROM relationships WHERE jsonb_array_length(source_ids) > 0`,
   );
+  // Auditability metrics (spec §§10-11): multi-source claims, hashed
+  // sources, conflict-flagged proposals.
+  const audit = await one<{ multi: string; hashed: string; srcTotal: string; conflicts: string }>(
+    sql`SELECT
+      (SELECT COUNT(*)::int FROM claims WHERE jsonb_array_length(source_ids) > 1) AS multi,
+      (SELECT COUNT(*)::int FROM sources WHERE content_hash <> '') AS hashed,
+      (SELECT COUNT(*)::int FROM sources) AS srcTotal,
+      (SELECT COUNT(*)::int FROM proposals WHERE payload->'verification'->'contradicts' IS NOT NULL AND jsonb_array_length(payload->'verification'->'contradicts') > 0) AS conflicts`,
+  );
   const relVer = await one<{ count: string }>(
     sql`SELECT COUNT(*)::int AS count FROM relationships WHERE verified = true`,
   );
@@ -390,7 +487,12 @@ async function computeMetrics(period: number) {
       claims_pct: totalClaims ? Number(clm.sourced) / totalClaims : 0,
       claims_sourced: Number(clm.sourced),
       total_claims: totalClaims,
+      claims_multi_source: Number(audit.multi),
+      claims_multi_source_pct: totalClaims ? Number(audit.multi) / totalClaims : 0,
       relationships_pct: relTotal ? Number(relSrc.count) / relTotal : 0,
+      sources_hashed: Number(audit.hashed),
+      sources_hashed_pct: Number(audit.srcTotal) ? Number(audit.hashed) / Number(audit.srcTotal) : 0,
+      proposals_with_conflicts: Number(audit.conflicts),
     },
     confidence: { entities_avg: Number(ent.avg_conf), claims_avg: Number(clm.avg_conf) },
     review: {
@@ -453,6 +555,12 @@ export async function ensureSchemaColumns() {
   `);
   await db.execute(sql`
     ALTER TABLE entities ADD COLUMN IF NOT EXISTS subcategories JSONB NOT NULL DEFAULT '[]'
+  `);
+  await db.execute(sql`
+    ALTER TABLE relationships ADD COLUMN IF NOT EXISTS agent_id TEXT
+  `);
+  await db.execute(sql`
+    ALTER TABLE sources ADD COLUMN IF NOT EXISTS content_hash TEXT NOT NULL DEFAULT ''
   `);
 }
 

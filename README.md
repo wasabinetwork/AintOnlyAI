@@ -6,8 +6,11 @@ institutions, and people that make modern artificial intelligence possible.
 
 AintOnlyAI treats the AI stack as a **knowledge graph**: every entry is an *entity*
 (company, research lab, dataset, data center, semiconductor, fund, …) connected to others
-through typed *relationships* (supplies, depends on, operates, invests in, …), each claim
-backed by a *source* with a confidence score. The graph is **machine-first** — every
+through typed *relationships* (supplies, depends on, operates, invests in, …) that are
+themselves addressable records with provenance (agent, evidence, validity window).
+Every *claim* is backed by first-class *sources* (content hash + reliability score),
+the verify judge records support/refute stances and contradictions, and confidence
+scores track the full Claim → Evidence → Confidence → History chain. The graph is **machine-first** — every
 page ships a JSON (`/{type}/:slug.json`) and JSON-LD (`/{type}/:slug/ld.json`) view so
 agents can read it directly. Quality is tracked live on the [`/metrics`](https://aintonlyai.world/metrics)
 dashboard (North Star v2); the full dataset dumps nightly to R2 (`/export`).

@@ -10,6 +10,7 @@ import {
 } from "../lib/serialize";
 import { PREDICATES, canonicalCategories, canonicalSubcategories } from "@aintonlyai/shared";
 import { protect } from "../lib/auth";
+import { emitEvent } from "../lib/events";
 
 function parseList(c: any) {
   const type = c.req.query("type");
@@ -440,8 +441,20 @@ entitiesRouter.delete("/:id", protect(), async (c) => {
   await db.delete(changeEvents).where(eq(changeEvents.entityId, row.id));
   await db.delete(events).where(eq(events.entityId, row.id));
   await db.delete(entities).where(eq(entities.id, row.id));
+  // The cascade is auditable: one aggregate event per removed rel/claim set
+  // (relationship.removed / claim.changed+removed), not silent row loss.
+  for (const r of relDel.slice(0, 100)) {
+    await emitEvent("relationship.removed", row.id, { relationship_id: r.id, reason: "entity.delete" });
+  }
+  if (clmDel.length > 0) {
+    await emitEvent("claim.changed", row.id, {
+      removed_claim_ids: clmDel.slice(0, 100).map((x) => x.id),
+      removed_count: clmDel.length,
+      reason: "entity.delete",
+    });
+  }
   return c.json({
-    id: row.id,
+    id: row.slug,
     slug: row.slug,
     deleted: true,
     relationships_removed: relDel.length,

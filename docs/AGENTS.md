@@ -37,14 +37,24 @@ Discovery ──▶ Research ──▶ Extraction ──▶ Verification
   fallback), plus deterministic schema/duplicate checks. Runs automatically on every
   new proposal — source presence + publisher diversity, schema validity,
   graph-overlap check, and an LLM judge scoring each claim against its cited
-  sources. Emits `verified` / `needs_review` / `rejected` with per-check notes,
-  sets the display tier (A/B/C) and a §22-lite proposal confidence, marks
+  sources. The judge also emits **stance edges** (per claim↔source
+  supports/refutes/unclear) and claim↔claim `contradicts` pairs, persisted on
+  `payload.verification`; any contradiction forces `needs_review`. Emits
+  `verified` / `needs_review` / `rejected` with per-check notes,
+  sets the display tier (A/B/C) and a §22-lite proposal confidence (supported
+  share × diversity × depth × source reliability × recency), marks
   supported claims `verified`, and logs `verification-agent` /
   `proposal_verification` (+ `verification.completed` event).
+- **Materialize policy (reject-with-visibility):** unknown predicates are
+  rejected with itemized reasons, never coerced (`DEVELOPED` aliases to
+  `DEVELOPS`); stubs inherit payload-declared types, never default to
+  `company`; sources dedup by normalized URL with `content_hash` + per-type
+  reliability prior; `valid_from/to` stay NULL unless evidenced. Approve
+  responses carry the `materialize` report.
 - **Narrow Tier-A auto-publish** (PRD §46 step 15, scoped): a proposal publishes
   itself **iff** verification says `verified` **and** ≥2 independent publishers
   **and** it is announcement-sourced **and** the selection is closure-clean
-  (no new stubs). The receipt (`auto_publish.at/reason`) is stored on the
+  (no new stubs) **and** zero recorded contradictions. The receipt (`auto_publish.at/reason`) is stored on the
   proposal and shown in `/admin`; auto-published rows stay **revertible**
   (reject flips them back; graph data stays). Everything else still requires
   human approval — the §27 blanket auto-publish remains deliberately unbuilt.

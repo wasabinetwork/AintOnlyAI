@@ -49,6 +49,11 @@ src/
 `change_events`, `agent_runs`, `api_keys`, `proposals`, `webhook_subscriptions`,
 `metric_snapshots`.
 Entity `id` is the slug, so URLs stay clean (`/company/nvidia`).
+Relationships carry `agent_id` + evidence + validity and are addressable
+(`GET /browse/relationships/:id`); claims and sources likewise
+(`/browse/claims/:id`, `/browse/sources/:id` with citing items). Sources store
+`content_hash` + per-type reliability; claim↔source stances and claim↔claim
+contradictions live on the proposal verification payload.
 
 > Note: entity/relationship/predicate columns use `text` (not Postgres enums) because the
 > Drizzle `pgEnum` emit was unreliable in the pinned toolchain; values are enforced in

@@ -45,6 +45,17 @@ export const PREDICATES = [
 ] as const;
 export type Predicate = (typeof PREDICATES)[number];
 
+// Accepted spellings -> canonical predicate. DEVELOPED is the spec-literal
+// past tense; the code canonical is DEVELOPS (present tense like all others).
+export const PREDICATE_ALIASES: Record<string, string> = {
+  DEVELOPED: "DEVELOPS",
+};
+export function canonicalPredicate(p: unknown): Predicate | undefined {
+  if (typeof p !== "string") return undefined;
+  const v = PREDICATE_ALIASES[p] ?? p;
+  return (PREDICATES as readonly string[]).includes(v) ? (v as Predicate) : undefined;
+}
+
 export const SOURCE_TYPES = [
   // "web" = generic web source (e.g. search-engine result without a clearer type)
   "web",
@@ -69,6 +80,38 @@ export const SOURCE_TYPES = [
   "dev_community",
 ] as const;
 export type SourceType = (typeof SOURCE_TYPES)[number];
+
+// Source-type naming: snake_case is canonical in storage; spaces are display
+// only. company_filing (spec §10 example) is not a type — it aliases to
+// sec_filing. Beyond the required 15, web/industry_report/
+// procurement_announcement/job_posting/dev_community are sanctioned extensions.
+export const SOURCE_ALIASES: Record<string, string> = {
+  company_filing: "sec_filing",
+  "company website": "company_website",
+  "SEC filing": "sec_filing",
+  "government document": "government_document",
+  "academic paper": "academic_paper",
+  "press release": "press_release",
+  "financial filing": "financial_filing",
+  "investor presentation": "investor_presentation",
+  "technical documentation": "technical_documentation",
+  "news article": "news_article",
+  "regulatory document": "regulatory_document",
+  "social media": "social_media",
+  "conference presentation": "conference_presentation",
+};
+export function canonicalSourceType(t: unknown): SourceType | undefined {
+  if (typeof t !== "string") return undefined;
+  const v = SOURCE_ALIASES[t] ?? t;
+  return (SOURCE_TYPES as readonly string[]).includes(v) ? (v as SourceType) : undefined;
+}
+// Claim stance (spec §11 support-or-contradict): stance lives on the
+// claim↔source link inside verification output, NOT as a predicate —
+// PREDICATES stay entity-scoped. Two claims conflict when their stances on
+// the same statement disagree; conflicts are recorded on the verification
+// payload and block Tier-A auto-publish.
+export const CLAIM_STANCES = ["supports", "refutes", "unclear"] as const;
+export type ClaimStance = (typeof CLAIM_STANCES)[number];
 
 export const EVENT_TYPES = [
   "entity.created",
@@ -140,7 +183,17 @@ export interface Claim {
   verified: boolean;
   agent_id: string | null;
   source_ids: string[];
-  sources?: { title?: string; url?: string; type?: string; publisher?: string; published_at?: string | null }[];
+  sources?: {
+    id?: string;
+    title?: string;
+    url?: string;
+    type?: string;
+    publisher?: string;
+    published_at?: string | null;
+    retrieved_at?: string | null;
+    content_hash?: string;
+    reliability?: number | null;
+  }[];
   valid_from: string | null;
   valid_to: string | null;
   created_at: string;
@@ -151,6 +204,7 @@ export interface Relationship {
   subject_id: string;
   predicate: Predicate;
   object_id: string;
+  agent_id?: string | null;
   confidence: number;
   verified: boolean;
   source_ids: string[];

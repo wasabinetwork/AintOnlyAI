@@ -128,7 +128,7 @@
             <span class="pred">{r.predicate}</span>
             <a href={relUrl(r.object_id)}>{r.object_id.replace("ent_", "")}</a>
             {#if r.verified}<span class="verified">✓</span>{/if}
-            <span style="margin-left:auto; color:var(--muted); font-size:12px;">{Math.round((r.confidence ?? 0) * 100)}%</span>
+            <span style="margin-left:auto; color:var(--muted); font-size:12px;" title="sources · validity · agent">{(r.source_ids ?? []).length} src{#if r.valid_from || r.valid_to} · {String(r.valid_from ?? "?").slice(0, 10)}→{String(r.valid_to ?? "…").slice(0, 10)}{/if}{#if r.agent_id} · {r.agent_id}{/if} · {Math.round((r.confidence ?? 0) * 100)}%</span>
           </div>
         {/each}
       </div>
@@ -142,7 +142,7 @@
             <a href={relUrl(r.subject_id)}>{r.subject_id.replace("ent_", "")}</a>
             <span class="pred">{r.predicate}</span>
             {#if r.verified}<span class="verified">✓</span>{/if}
-            <span style="margin-left:auto; color:var(--muted); font-size:12px;">{Math.round((r.confidence ?? 0) * 100)}%</span>
+            <span style="margin-left:auto; color:var(--muted); font-size:12px;" title="sources · validity · agent">{(r.source_ids ?? []).length} src{#if r.valid_from || r.valid_to} · {String(r.valid_from ?? "?").slice(0, 10)}→{String(r.valid_to ?? "…").slice(0, 10)}{/if}{#if r.agent_id} · {r.agent_id}{/if} · {Math.round((r.confidence ?? 0) * 100)}%</span>
           </div>
         {/each}
       </div>
@@ -212,11 +212,13 @@
       {#each data.claims.filter((c) => !verifiedOnly || c.verified) as c (c.id)}
         <div class="claim">
           <div>{c.statement}</div>
+          {#if c.object_text}<div class="meta" style="margin-top:2px;">→ literal: {c.object_text}</div>{/if}
           <div style="margin-top:4px; font-size:12px; color:var(--muted);">
             {#if c.verified}<span class="verified">✓ verified</span>{/if}
             <span class="conf">{Math.round((c.confidence ?? 0) * 100)}% confidence</span>
             {#if c.agent_id} · by <span class="meta">{c.agent_id}</span>{/if}
             · {c.source_ids.length} source(s)
+            {#if c.valid_from || c.valid_to} · valid {String(c.valid_from ?? "?").slice(0, 10)}→{String(c.valid_to ?? "…").slice(0, 10)}{/if}
           </div>
           {#if (c.sources ?? []).length}
             <div style="margin-top:6px; font-size:12px;">
@@ -230,6 +232,8 @@
                   {#if s.type && s.type !== "web"} · {s.type.replace(/_/g, " ")}{/if}
                   {#if s.publisher} · {s.publisher}{/if}
                   {#if s.published_at} · {String(s.published_at).slice(0, 10)}{/if}
+                  {#if s.reliability} · rel {Math.round(s.reliability * 100)}%{/if}
+                  {#if s.content_hash} · <span title={s.content_hash}>hash {String(s.content_hash).slice(0, 8)}</span>{/if}
                 </div>
               {/each}
             </div>
