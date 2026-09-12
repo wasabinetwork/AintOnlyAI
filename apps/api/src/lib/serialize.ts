@@ -62,6 +62,7 @@ export function serializeClaim(c: ClaimRow) {
     statement: c.statement,
     confidence: num(c.confidence),
     verified: c.verified,
+    agent_id: c.agentId,
     source_ids: c.sourceIds,
     valid_from: iso(c.validFrom),
     valid_to: iso(c.validTo),

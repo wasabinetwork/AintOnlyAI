@@ -1,11 +1,12 @@
 import { Hono } from "hono";
 import { eq, and, or, sql, desc } from "drizzle-orm";
 import { db } from "../db";
-import { entities, relationships, claims, changeEvents, events } from "../db/schema";
+import { entities, relationships, claims, changeEvents, events, sources } from "../db/schema";
 import {
   serializeEntity,
   serializeRelationship,
   serializeClaim,
+  serializeSource,
 } from "../lib/serialize";
 import { PREDICATES } from "@aintonlyai/shared";
 import { protect } from "../lib/auth";
@@ -87,7 +88,24 @@ entitiesRouter.get("/:id/claims", async (c) => {
     .select()
     .from(claims)
     .where(or(eq(claims.subjectEntityId, id), eq(claims.objectEntityId, id)));
-  return c.json({ count: rows.length, results: rows.map(serializeClaim) });
+  const serialized = rows.map(serializeClaim);
+  // Embed source rows so evidence renders without N extra round-trips.
+  const ids = [...new Set(serialized.flatMap((x) => x.source_ids ?? []))];
+  const srcRows =
+    ids.length > 0
+      ? await db
+          .select()
+          .from(sources)
+          .where(sql`${sources.id} IN ${ids}`)
+      : [];
+  const byId = new Map(srcRows.map((s) => [s.id, serializeSource(s)]));
+  return c.json({
+    count: serialized.length,
+    results: serialized.map((x) => ({
+      ...x,
+      sources: (x.source_ids ?? []).map((sid: string) => byId.get(sid)).filter(Boolean),
+    })),
+  });
 });
 
 // Graph traversal: BFS up to `depth`. `?dir=outgoing` (default) follows

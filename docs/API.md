@@ -64,6 +64,9 @@ Two credential kinds exist:
 | POST | `/agents/monitor` | `{ limit }` (default 4, max 10) → researches stalest entities; nightly via schedule. |
 | POST | `/agents/announcements/scan` | `{ limit }` (default 3, max 5) → news-driven proposals; weekly via schedule. |
 | POST | `/agents/summarize` | `{ slug }` → LLM What-They-Do / Why-It-Matters summaries into entity `metrics`. |
+| POST | `/agents/summarize-backlog` | `{ limit }` → summarize researched entities lacking summaries (nightly). |
+| POST | `/agents/extract` | `{ packet }` → standalone packet mapping, no proposal created. |
+| POST | `/proposals/:id/verify` | Re-run verification on demand, returns the verdict (no publish). |
 | GET | `/agents/status` | Reports search provider + LLM config (no auth). |
 
 ## Agent runs (public read)
@@ -81,6 +84,7 @@ Two credential kinds exist:
 | Method | Path | Notes |
 |--------|------|-------|
 | GET | `/export?format=jsonl` | Full dump (`jsonl` default, also `csv`/`json`). Nightly snapshot in R2 (`dumps/aintonlyai-YYYY-MM-DD.jsonl`). |
+| GET | `/export/dumps` | Public index of R2 dataset dumps (latest URL included). |
 | POST | `/export/dump` | **Admin.** Upload the current full dump to R2 now. |
 
 ## Product metrics (PRD §39–40, public reads)

@@ -5,7 +5,7 @@ import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { entities } from "../db/schema";
 import { agentAuth } from "../lib/auth";
-import { runResearch, runDiscovery } from "../lib/agents";
+import { runResearch, runDiscovery, extractResearch } from "../lib/agents";
 import { scanAnnouncements } from "../lib/announce";
 import { summarizeEntity } from "../lib/summarize";
 import { searchProvider } from "../lib/search";
@@ -109,6 +109,49 @@ agentsRouter.post(
     }
   },
 );
+
+// Standalone Extraction (PRD stage): map a research packet to slug-keyed
+// entities/relationships/claims/sources without creating a proposal.
+agentsRouter.post(
+  "/extract",
+  agentAuth("research"),
+  zValidator("json", z.object({ packet: z.any() })),
+  async (c) => {
+    try {
+      const { packet } = c.req.valid("json");
+      const result = await extractResearch(packet);
+      return c.json({ ...result, status: "extracted" }, 200);
+    } catch (err) {
+      return c.json({ error: "extract_failed", detail: String(err) }, 500);
+    }
+  },
+);
+
+// Summaries backlog: summarize researched entities lacking generated
+// summaries (bounded). Runs nightly after the monitor step.
+agentsRouter.post("/summarize-backlog", agentAuth("research"), async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const limit = Math.min(Math.max(Number(body.limit ?? 5) || 5, 1), 10);
+  const rows = await db
+    .select({ slug: entities.slug })
+    .from(entities)
+    .where(
+      sql`description <> '' AND NOT (${entities.metrics} ->> 'what_they_do' IS NOT NULL AND ${entities.metrics} ->> 'what_they_do' <> '')`,
+    )
+    .orderBy(sql`next_research_at ASC NULLS FIRST`)
+    .limit(limit);
+  const summarized: { slug: string }[] = [];
+  const failures: { slug: string; error: string }[] = [];
+  for (const r of rows) {
+    try {
+      await summarizeEntity(r.slug);
+      summarized.push({ slug: r.slug });
+    } catch (err) {
+      failures.push({ slug: r.slug, error: String(err).slice(0, 200) });
+    }
+  }
+  return c.json({ count: summarized.length, summarized, failures }, 200);
+});
 
 agentsRouter.get("/status", (c) => {
   return c.json({

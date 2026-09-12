@@ -17,6 +17,12 @@ jobs:
             -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
             -H "content-type: application/json" \
             -d '{"limit":10}'
+      - name: Summaries backlog (What-They-Do / Why-It-Matters)
+        run: |
+          curl -f --max-time 1800 -X POST "https://api.aintonlyai.world/api/v1/agents/summarize-backlog" \
+            -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
+            -H "content-type: application/json" \
+            -d '{"limit":5}'
       - name: Snapshot metrics for trend history
         run: |
           curl -f --max-time 300 -X POST "https://api.aintonlyai.world/api/v1/browse/metrics/snapshot" \

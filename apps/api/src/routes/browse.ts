@@ -165,10 +165,21 @@ browseRouter.get("/events", async (c) => {
       .replace(/>/g, "&gt;");
   const titleOf = (e: (typeof items)[number]) =>
     e.entity_id ? `${e.type}: ${e.entity_id}` : e.type;
-  const linkOf = (e: (typeof items)[number]) =>
-    e.entity_id
-      ? `https://aintonlyai.world/company/${e.entity_id}`
-      : "https://aintonlyai.world/";
+  // Canonical per-type links: resolve entity types in one batched query
+  // instead of hardcoding /company/ for every kind of entry.
+  const ids = [...new Set(items.map((e) => e.entity_id).filter(Boolean))] as string[];
+  const typeRows =
+    ids.length > 0
+      ? await db
+          .select({ id: entities.id, type: entities.type, slug: entities.slug })
+          .from(entities)
+          .where(sql`${entities.id} IN ${ids}`)
+      : [];
+  const typeById = new Map(typeRows.map((r) => [r.id, r]));
+  const linkOf = (e: (typeof items)[number]) => {
+    const t = e.entity_id ? typeById.get(e.entity_id) : undefined;
+    return t ? `https://aintonlyai.world/${t.type}/${t.slug}` : "https://aintonlyai.world/";
+  };
   const rss = [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<rss version="2.0"><channel>',
@@ -180,7 +191,8 @@ browseRouter.get("/events", async (c) => {
     ),
     "</channel></rss>",
   ].join("\n");
-  c.header("content-type", "application/rss+xml");
+  c.header("content-type", "application/rss+xml; charset=utf-8");
+  c.header("x-content-type-options", "nosniff");
   return c.text(rss);
 });
 

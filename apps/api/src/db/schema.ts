@@ -80,6 +80,7 @@ export const claims = pgTable(
     statement: text("statement").notNull(),
     confidence: numeric("confidence", { precision: 3, scale: 2 }).notNull().default("0"),
     verified: boolean("verified").notNull().default(false),
+    agentId: text("agent_id"),
     sourceIds: jsonb("source_ids").$type<string[]>().notNull().default([]),
     validFrom: timestamp("valid_from", { withTimezone: true }),
     validTo: timestamp("valid_to", { withTimezone: true }),

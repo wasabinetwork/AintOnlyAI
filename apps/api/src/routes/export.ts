@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { db } from "../db";
 import { entities, relationships, claims, sources } from "../db/schema";
 import { protect } from "../lib/auth";
+import { ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { r2Enabled, r2, publicUrl, uploadBuffer } from "../lib/r2";
 import { serializeEntity, serializeRelationship, serializeClaim, serializeSource } from "../lib/serialize";
 
@@ -65,6 +66,22 @@ exportRouter.get("/", async (c) => {
   c.header("content-type", "application/x-ndjson");
   c.header("content-disposition", "attachment; filename=aintonlyai.jsonl");
   return c.text(lines.join("\n"));
+});
+
+// GET /api/v1/export/dumps — public index of nightly dataset dumps.
+exportRouter.get("/dumps", async (c) => {
+  if (!r2Enabled || !r2) return c.json({ count: 0, results: [] });
+  const out = await r2.send(
+    new ListObjectsV2Command({ Bucket: process.env.R2_BUCKET ?? "aintonlyai-media", Prefix: "dumps/" }),
+  );
+  const results = ((out as any).Contents ?? [])
+    .map((o: any) => ({ key: o.Key, size: o.Size, updated: o.LastModified }))
+    .sort((a: any, b: any) => (a.key < b.key ? 1 : -1));
+  return c.json({
+    count: results.length,
+    latest: results[0] ? publicUrl(results[0].key) : null,
+    results,
+  });
 });
 
 // POST /api/v1/export/dump (protected) — nightly full-dump upload to R2.

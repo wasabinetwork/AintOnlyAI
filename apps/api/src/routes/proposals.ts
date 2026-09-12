@@ -4,7 +4,7 @@ import { randomUUID } from "crypto";
 import { db } from "../db";
 import { proposals, entities, relationships, claims, sources, agentRuns, changeEvents } from "../db/schema";
 import { emitEvent } from "../lib/events";
-import { protect } from "../lib/auth";
+import { protect, agentAuth } from "../lib/auth";
 import { resolveSourceType, publisherOf } from "../lib/sources";
 import { ensureSchemaColumns } from "./browse";
 import {
@@ -64,10 +64,34 @@ export function slugify(s: string): string {
 // Materialize a proposal's payload into the canonical DB.
 // Accepts agent-style payloads: entities/relationships/claims referenced by slug,
 // and claims/sources carrying URLs (sources are created on the fly).
-export async function materialize(payload: any) {
+export async function materialize(payload: any, opts?: { agentId?: string | null }) {
   await ensureSchemaColumns();
   const idBySlug = new Map<string, string>();
   const usedIds = new Set<string>();
+  // Change-event ids created this run, keyed for source backfill once claim
+  // source ids exist (sources are created after entities).
+  const touchedEvents: { eventId: string; slug: string }[] = [];
+  const recordChange = async (
+    entityId: string,
+    slug: string,
+    field: string,
+    oldV: unknown,
+    newV: unknown,
+    confidence?: unknown,
+  ) => {
+    const [row] = await db
+      .insert(changeEvents)
+      .values({
+        entityId,
+        field,
+        oldValue: oldV as string,
+        newValue: newV as string,
+        confidence: String(confidence ?? "0.5"),
+      })
+      .returning({ id: changeEvents.id });
+    if (row) touchedEvents.push({ eventId: row.id, slug });
+    return row?.id;
+  };
 
   // 1. entities
   // Unknown types are REJECTED (never defaulted to "company"); categories are
@@ -110,6 +134,15 @@ export async function materialize(payload: any) {
       idBySlug.set(slug, existing.id);
       if (isStubRow(existing) && (values.description || categories.length > 0)) {
         await db.update(entities).set(values).where(eq(entities.id, existing.id));
+        // Stub enrichment is a real transition: record what filled in.
+        if (!existing.description && values.description) {
+          const eventId = await recordChange(existing.id, slug, "description", "", values.description, values.confidence);
+          if (eventId) touchedEvents.push({ eventId, slug });
+        }
+        if ((existing.categories ?? []).length === 0 && categories.length > 0) {
+          const eventId = await recordChange(existing.id, slug, "categories", [], categories, values.confidence);
+          if (eventId) touchedEvents.push({ eventId, slug });
+        }
         await emitEvent("entity.updated", existing.id, { name: e.name, enriched: true });
       } else if (
         !isStubRow(existing) &&
@@ -117,8 +150,9 @@ export async function materialize(payload: any) {
       ) {
         // Change detection: record transitions of previously-curated fields,
         // including facility capacity/status (PRD §46: the 100→140MW event).
+        // Curated descriptions can now be corrected too (longer-new-wins),
+        // with every transition preserved as an event — never blindly merged.
         const watched: [string, unknown, unknown][] = [
-          ["description", existing.description, values.description],
           ["website", existing.website, values.website],
           ["country", existing.country, values.country],
         ];
@@ -137,21 +171,47 @@ export async function materialize(payload: any) {
             newV !== "" &&
             JSON.stringify(oldV) !== JSON.stringify(newV)
           ) {
-            await db.insert(changeEvents).values({
-              entityId: existing.id,
-              field,
-              oldValue: oldV as string,
-              newValue: newV as string,
-            });
+            const eventId = await recordChange(existing.id, slug, field, oldV, newV, values.confidence);
+            if (eventId) touchedEvents.push({ eventId, slug });
           }
         }
+        // Metrics key-level merge with per-key history.
         const mergedMetrics = { ...oldM };
         for (const [k, v] of Object.entries(newM)) {
-          if (v !== undefined && v !== null && v !== "") mergedMetrics[k] = v;
+          if (v === undefined || v === null || v === "") continue;
+          if (
+            oldM[k] !== undefined &&
+            oldM[k] !== null &&
+            oldM[k] !== "" &&
+            JSON.stringify(oldM[k]) !== JSON.stringify(v)
+          ) {
+            const eventId = await recordChange(existing.id, slug, `metrics.${k}`, oldM[k], v, values.confidence);
+            if (eventId) touchedEvents.push({ eventId, slug });
+          }
+          mergedMetrics[k] = v;
+        }
+        // Description correction: a substantially longer new description wins,
+        // recorded as an event (stale curated text no longer persists forever).
+        let description = existing.description;
+        if (
+          values.description &&
+          values.description.length > (existing.description ?? "").length * 1.5
+        ) {
+          const eventId = await recordChange(
+            existing.id,
+            slug,
+            "description",
+            existing.description,
+            values.description,
+            values.confidence,
+          );
+          if (eventId) touchedEvents.push({ eventId, slug });
+          description = values.description;
         }
         await db
           .update(entities)
           .set({
+            description,
             lastResearchedAt: new Date(),
             nextResearchAt: nextResearchDate(
               values.aiAdjacencyScore ?? existing.aiAdjacencyScore ?? null,
@@ -187,6 +247,7 @@ export async function materialize(payload: any) {
     if (!s?.url) continue;
     if (sourceByUrl.has(s.url)) continue;
     const sid = `src_${randomUUID().slice(0, 10)}`;
+    const publishedAt = s.published_at ? new Date(s.published_at) : undefined;
     await db
       .insert(sources)
       .values({
@@ -195,6 +256,7 @@ export async function materialize(payload: any) {
         title: s.title ?? "",
         url: s.url,
         publisher: s.publisher || publisherOf(s.url),
+        publishedAt: publishedAt && !Number.isNaN(publishedAt.getTime()) ? publishedAt : undefined,
         reliability: String(s.reliability ?? "0.7"),
       })
       .onConflictDoNothing();
@@ -259,8 +321,8 @@ export async function materialize(payload: any) {
         confidence: String(r.confidence ?? "0.5"),
         verified: verifiedBatch,
         sourceIds: [],
-        validFrom: r.valid_from ?? null,
-        validTo: r.valid_to ?? null,
+        validFrom: r.valid_from ? new Date(r.valid_from) : new Date(),
+        validTo: r.valid_to ? new Date(r.valid_to) : null,
       })
       .onConflictDoNothing();
     insertedRels.push({ id: relId, subjectId, objectId });
@@ -274,6 +336,7 @@ export async function materialize(payload: any) {
   // Collect per-endpoint source ids so step 5 can attach evidence to the
   // relationships between the same endpoints (rels otherwise land sourceless).
   const sourcesByEndpoints = new Map<string, Set<string>>();
+  const sourcesBySubjectSlug = new Map<string, Set<string>>();
   for (const c of payload?.claims ?? []) {
     const subjectId = await ensureEntity(c.subject_slug ?? c.subject_id);
     if (!subjectId || !c.statement) continue;
@@ -292,13 +355,21 @@ export async function materialize(payload: any) {
         statement: c.statement,
         confidence: String(c.confidence ?? "0.6"),
         verified: c.verified ?? false,
+        agentId: opts?.agentId ?? c.agent_id ?? null,
         sourceIds,
+        validFrom: c.valid_from ? new Date(c.valid_from) : new Date(),
+        validTo: c.valid_to ? new Date(c.valid_to) : null,
       })
       .onConflictDoNothing();
     if (objectId && sourceIds.length > 0) {
       const key = `${subjectId}|${objectId}`;
       if (!sourcesByEndpoints.has(key)) sourcesByEndpoints.set(key, new Set());
       for (const s of sourceIds) sourcesByEndpoints.get(key)!.add(s);
+    }
+    const subjSlug = c.subject_slug ?? c.subject_id;
+    if (subjSlug && sourceIds.length > 0) {
+      if (!sourcesBySubjectSlug.has(subjSlug)) sourcesBySubjectSlug.set(subjSlug, new Set());
+      for (const s of sourceIds) sourcesBySubjectSlug.get(subjSlug)!.add(s);
     }
     await emitEvent("claim.created", subjectId, { statement: c.statement });
   }
@@ -318,6 +389,17 @@ export async function materialize(payload: any) {
       .update(relationships)
       .set({ sourceIds: merged })
       .where(eq(relationships.id, r.id));
+  }
+
+  // 6. change-event source backfill: events recorded during entity steps
+  // (before claim source ids existed) get the subject's claim sources.
+  for (const t of touchedEvents) {
+    const srcs = sourcesBySubjectSlug.get(t.slug);
+    if (!srcs || srcs.size === 0) continue;
+    await db
+      .update(changeEvents)
+      .set({ sourceIds: [...srcs] })
+      .where(eq(changeEvents.id, t.eventId));
   }
 }
 
@@ -347,7 +429,7 @@ proposalsRouter.post("/:id/approve", protect(), async (c) => {
   if (row.status !== "pending") {
     return c.json({ id, status: row.status, error: "proposal is closed" }, 409);
   }
-  await materialize(row.payload);
+  await materialize(row.payload, { agentId: row.agentId });
   await db
     .update(proposals)
     .set({ status: "published", reviewedAt: new Date() })
@@ -404,12 +486,15 @@ proposalsRouter.post("/:id/approve-selected", protect(), async (c) => {
   const subSources = allSources.filter(
     (s) => (s.url && usedUrls.has(s.url)) || usedUrls.has(s.id),
   );
-  await materialize({
-    entities: subEntities,
-    relationships: subRels,
-    claims: subClaims,
-    sources: subSources,
-  });
+  await materialize(
+    {
+      entities: subEntities,
+      relationships: subRels,
+      claims: subClaims,
+      sources: subSources,
+    },
+    { agentId: row.agentId },
+  );
   await db
     .update(proposals)
     .set({ status: "published", reviewedAt: new Date() })
@@ -427,6 +512,21 @@ proposalsRouter.post("/:id/approve-selected", protect(), async (c) => {
       claims: ci.length - subClaims.length,
     },
   });
+});
+
+// Standalone Validation: (re)run verification on a proposal and return the
+// verdict without publishing. Dynamic import avoids the proposals↔verify
+// module cycle (verify.ts imports materialize from here).
+proposalsRouter.post("/:id/verify", agentAuth("research"), async (c) => {
+  const id = c.req.param("id");
+  if (!id) return c.json({ error: "missing id" }, 400);
+  try {
+    const { verifyProposal } = await import("../lib/verify");
+    const result = await verifyProposal(id);
+    return c.json({ id, ...result }, 200);
+  } catch (err) {
+    return c.json({ error: "verify_failed", detail: String(err) }, 500);
+  }
 });
 
 proposalsRouter.post("/:id/reject", protect(), async (c) => {

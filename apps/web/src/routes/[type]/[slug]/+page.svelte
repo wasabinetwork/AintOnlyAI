@@ -187,8 +187,25 @@
           <div style="margin-top:4px; font-size:12px; color:var(--muted);">
             {#if c.verified}<span class="verified">✓ verified</span>{/if}
             <span class="conf">{Math.round((c.confidence ?? 0) * 100)}% confidence</span>
+            {#if c.agent_id} · by <span class="meta">{c.agent_id}</span>{/if}
             · {c.source_ids.length} source(s)
           </div>
+          {#if (c.sources ?? []).length}
+            <div style="margin-top:6px; font-size:12px;">
+              {#each (c.sources ?? []) as s}
+                <div class="meta" style="margin-top:2px;">
+                  {#if s.url}
+                    <a style="color:var(--accent);" href={s.url} target="_blank" rel="noreferrer">{s.title || s.url}</a>
+                  {:else}
+                    {s.title}
+                  {/if}
+                  {#if s.type && s.type !== "web"} · {s.type.replace(/_/g, " ")}{/if}
+                  {#if s.publisher} · {s.publisher}{/if}
+                  {#if s.published_at} · {String(s.published_at).slice(0, 10)}{/if}
+                </div>
+              {/each}
+            </div>
+          {/if}
         </div>
       {/each}
     </div>

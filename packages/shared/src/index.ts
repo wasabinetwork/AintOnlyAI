@@ -134,7 +134,9 @@ export interface Claim {
   statement: string;
   confidence: number;
   verified: boolean;
+  agent_id: string | null;
   source_ids: string[];
+  sources?: { title?: string; url?: string; type?: string; publisher?: string; published_at?: string | null }[];
   valid_from: string | null;
   valid_to: string | null;
   created_at: string;

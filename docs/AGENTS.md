@@ -89,7 +89,26 @@ Pre-typed results flow through extraction with provenance intact.
 - `GET  /api/v1/browse/change-events` → field-level change history.
 - `POST /api/v1/agents/summarize { slug }` → LLM What-They-Do / Why-It-Matters
   summary stored into entity `metrics`, rendered on the entity page.
+- `POST /api/v1/agents/extract { packet }` → standalone packet mapping
+  (no proposal created). `POST /api/v1/proposals/:id/verify` → re-run
+  verification on demand, returns the verdict.
 - `GET  /api/v1/agents/status` → current provider/model config.
+
+## External-agent quickstart
+External agents authenticate with tiered keys (`ak_…`, issued by the project
+owner — there is no self-serve signup yet). Tiers: `read` (default), `research`
+(research/discover/monitor/scan/summarize/extract), `propose` (adds ingestion +
+webhook subscription); approval stays admin-only. Hourly budgets apply (`429`
+when exhausted); unknown keys get `401`, wrong tier `403`.
+
+1. **Read the graph**: `GET /api/v1/entities/nvidia`, `/graph/nvidia?depth=2`,
+   `/browse/search?q=optical`, `/company/nvidia.json`.
+2. **Propose research**: `POST /api/v1/agents/research {"name": "…"}` →
+   poll `GET /api/v1/proposals/<id>` until `payload.verification` lands.
+3. **Submit findings**: `POST /api/v1/ingestion/research` (every claim needs a
+   `source_url`, else `400`).
+4. **Follow the data**: `GET /api/v1/browse/change-events`, `/export?format=jsonl`,
+   `/browse/events?format=rss`.
 
 ## Nightly loop
 `.gitea/workflows/monitor.yml` runs at 02:00 UTC daily: it calls
