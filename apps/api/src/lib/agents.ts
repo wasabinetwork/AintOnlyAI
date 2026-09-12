@@ -115,6 +115,7 @@ Return JSON:
 {
   "entity": { "name","type" (one of: company, research_lab, project, technology, product, university, dataset, paper, github_repository, facility, data_center, energy_project, semiconductor, hardware_component, fund, organization, standard, person), "description", "website", "country", "founded" (number or null), "categories" (array of: compute, semiconductors, memory, networking, optics, data_centers, energy, ai_infrastructure_software, research, open_source, robotics, construction, logistics, cooling, materials), "ticker" (or null), plus ONLY for facility/data_center/energy_project/fab subjects: "site", "city", "coordinates", "capacity_mw" (number or null), "capacity_status" (announced|planned|operational or null), "construction_partners" (array), "power_suppliers" (array), "financing" ({amount, round, lenders}), plus for ANY subject "ai_revenue_exposure" (one line on how it benefits from AI infrastructure spending, or null) },
   "relationships": [ { "predicate" (SUPPLIES|USES|DEPENDS_ON|COMPETES_WITH|PARTNERS_WITH|OWNS|OPERATES|DEVELOPS|MANUFACTURES|INVESTS_IN|ACQUIRED|FUNDED_BY|ENABLES|USED_BY|CONSUMES), "target_name", "target_type", "confidence" (0-1) } ],
+  Use CONSUMES whenever a data center, fab, or facility consumes electricity, power, water, or cooling from an energy/utility provider (e.g. "Equinix CONSUMES Constellation Energy"). Prefer CONSUMES over DEPENDS_ON for consumption flows.
   "claims": [ { "statement", "predicate" (optional), "target_name" (optional), "confidence" (0-1), "source_url", "source_title" } ]
 }`;
 

@@ -116,4 +116,45 @@ export const actions: Actions = {
     }).catch((e) => ({ error: String(e) }));
     return { result };
   },
+  lookupEntity: async ({ request, platform }) => {
+    const { API, KEY } = config(platform);
+    const f = await request.formData();
+    const slug = f.get("slug")?.toString()?.toLowerCase().trim();
+    if (!slug) return fail(400, { error: "missing slug" });
+    try {
+      const e = await api<any>(API, KEY, `/api/v1/entities/${encodeURIComponent(slug)}`);
+      const [rels, clms] = await Promise.all([
+        api<{ results: any[] }>(API, KEY, `/api/v1/entities/${encodeURIComponent(slug)}/relationships`).catch(() => ({ results: [] })),
+        api<{ results: any[] }>(API, KEY, `/api/v1/entities/${encodeURIComponent(slug)}/claims`).catch(() => ({ results: [] })),
+      ]);
+      return {
+        lookup: {
+          slug: e.slug,
+          name: e.name,
+          type: e.type,
+          categories: e.categories ?? [],
+          confidence: e.confidence,
+          rels: rels.results.length,
+          claims: clms.results.length,
+        },
+      };
+    } catch {
+      return fail(404, { error: "entity not found" });
+    }
+  },
+  deleteEntity: async ({ request, platform }) => {
+    const { API, KEY } = config(platform);
+    const f = await request.formData();
+    const slug = f.get("slug")?.toString();
+    const confirm = f.get("confirm")?.toString();
+    if (!slug || confirm !== slug) return fail(400, { error: "type the slug to confirm" });
+    try {
+      const res = await api<any>(API, KEY, `/api/v1/entities/${encodeURIComponent(slug)}`, {
+        method: "DELETE",
+      });
+      return { deleted: res };
+    } catch (e) {
+      return fail(500, { error: e instanceof Error ? e.message : "delete failed" });
+    }
+  },
 };

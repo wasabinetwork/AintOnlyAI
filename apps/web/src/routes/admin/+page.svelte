@@ -84,6 +84,44 @@
       </form>
     </div>
 
+    <div class="card" style="border-color:#e74c3c;">
+      <h3>Danger zone: delete entity</h3>
+      <p class="meta">FK-safe removal (relationships, claims, change-events go first). Nothing auto-deletes — every removal is your explicit call.</p>
+      <form method="POST" action="?/lookupEntity" style="display:flex; gap:10px;">
+        <input
+          name="slug"
+          placeholder="entity slug (e.g. netflix)"
+          style="flex:1; background:var(--surface-2); border:1px solid var(--border); color:var(--text); padding:12px 14px; border-radius:10px;"
+        />
+        <button style="background:var(--surface-2); color:var(--text); border:1px solid var(--border); padding:0 22px; border-radius:10px; font-weight:600; cursor:pointer;">Inspect</button>
+      </form>
+      {#if form?.lookup}
+        <div class="rel" style="align-items:flex-start; margin-top:12px;">
+          <div style="flex:1;">
+            <div><strong>{form.lookup.name}</strong> <span class="meta">· {form.lookup.type}</span></div>
+            <div class="meta">
+              {(form.lookup.categories ?? []).join(", ") || "no categories"} ·
+              conf {form.lookup.confidence ?? "—"} · {form.lookup.rels} rels · {form.lookup.claims} claims
+            </div>
+          </div>
+        </div>
+        <form method="POST" action="?/deleteEntity" style="display:flex; gap:10px; margin-top:10px;">
+          <input type="hidden" name="slug" value={form.lookup.slug} />
+          <input
+            name="confirm"
+            placeholder="type the slug to confirm deletion"
+            style="flex:1; background:var(--surface-2); border:1px solid var(--border); color:var(--text); padding:12px 14px; border-radius:10px;"
+          />
+          <button class="btn reject">Delete</button>
+        </form>
+      {/if}
+      {#if form?.deleted}
+        <p class="meta" style="margin-top:10px;">
+          Deleted <strong>{form.deleted.slug}</strong> (+{form.deleted.relationships_removed} rels, +{form.deleted.claims_removed} claims).
+        </p>
+      {/if}
+    </div>
+
     <div class="card">
       <h3>Agent Runs ({data.runs.length})</h3>
       {#each data.runs.slice(0, 20) as r}

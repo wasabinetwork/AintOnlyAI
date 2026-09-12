@@ -1,13 +1,14 @@
 import { Hono } from "hono";
 import { eq, and, or, sql, desc } from "drizzle-orm";
 import { db } from "../db";
-import { entities, relationships, claims } from "../db/schema";
+import { entities, relationships, claims, changeEvents } from "../db/schema";
 import {
   serializeEntity,
   serializeRelationship,
   serializeClaim,
 } from "../lib/serialize";
 import { PREDICATES } from "@aintonlyai/shared";
+import { protect } from "../lib/auth";
 
 function parseList(c: any) {
   const type = c.req.query("type");
@@ -162,3 +163,37 @@ export function buildTypeRouter(type: string) {
   r.get("/", (c) => listEntities(c, type));
   return r;
 }
+
+// DELETE /api/v1/entities/:slug (admin-only) — FK-safe junk removal:
+// relationships, claims, and change-events referencing the row go first,
+// then the entity itself. Returns what was removed. No soft-delete:
+// deletions are deliberate, confirm-guarded, curator-driven acts.
+entitiesRouter.delete("/:id", protect(), async (c) => {
+  const idOrSlug = c.req.param("id");
+  if (!idOrSlug) return c.json({ error: "missing id" }, 400);
+  const [row] = await db
+    .select({ id: entities.id, slug: entities.slug })
+    .from(entities)
+    .where(or(eq(entities.id, idOrSlug), eq(entities.slug, idOrSlug)))
+    .limit(1);
+  if (!row) return c.json({ error: "not found" }, 404);
+  const relDel = await db
+    .delete(relationships)
+    .where(or(eq(relationships.subjectId, row.id), eq(relationships.objectId, row.id)))
+    .returning({ id: relationships.id });
+  const clmDel = await db
+    .delete(claims)
+    .where(
+      or(eq(claims.subjectEntityId, row.id), eq(claims.objectEntityId, row.id)),
+    )
+    .returning({ id: claims.id });
+  await db.delete(changeEvents).where(eq(changeEvents.entityId, row.id));
+  await db.delete(entities).where(eq(entities.id, row.id));
+  return c.json({
+    id: row.id,
+    slug: row.slug,
+    deleted: true,
+    relationships_removed: relDel.length,
+    claims_removed: clmDel.length,
+  });
+});

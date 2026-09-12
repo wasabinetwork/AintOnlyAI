@@ -59,6 +59,7 @@ pnpm verify        # lint + typecheck + build (identical to CI)
 - [Environment variables](docs/ENV.md)
 - [API reference](docs/API.md)
 - [Agents & admin console](docs/AGENTS.md)
+- [Chain trace](docs/CHAIN.md)
 
 ## Development & CI
 

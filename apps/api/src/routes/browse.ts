@@ -237,8 +237,8 @@ async function computeMetrics(period: number) {
     const rows = (r.rows ?? r) as T[];
     return rows[0];
   };
-  const ent = await one<{ total: string; researched: string; avg_conf: string }>(
-    sql`SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE description <> '')::int AS researched, COALESCE(AVG(confidence), 0)::float AS avg_conf FROM entities`,
+  const ent = await one<{ total: string; researched: string; avg_conf: string; stubs: string }>(
+    sql`SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE description <> '')::int AS researched, COALESCE(AVG(confidence), 0)::float AS avg_conf, COUNT(*) FILTER (WHERE categories = '[]'::jsonb AND (description = '' OR description IS NULL))::int AS stubs FROM entities`,
   );
   const rel = await one<{ total: string }>(
     sql`SELECT COUNT(*)::int AS total FROM relationships`,
@@ -300,8 +300,9 @@ async function computeMetrics(period: number) {
     period_days: period,
     coverage: {
       total,
-      researched,
-      pct: total ? researched / total : 0,
+      researched: Number(ent.researched),
+      pct: total ? Number(ent.researched) / total : 0,
+      stubs: Number(ent.stubs),
     },
     connectivity: {
       avg_relationships: total ? relTotal / total : 0,

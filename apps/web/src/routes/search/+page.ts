@@ -19,12 +19,13 @@ export const load: PageLoad = async ({ url, fetch }) => {
     );
     results = r.results;
   } else {
-    // Bare /search is the Explore view: show recently updated entities
+    // Bare /search is the Explore view: show recently updated entities,
+    // curated only (thin rows filtered, same rule as homepage/directory).
     const r = await apiGet<{ results: Entity[] }>(
-      "/api/v1/entities?sort=recent&limit=50",
+      "/api/v1/entities?sort=recent&limit=200",
       fetch,
     );
-    results = r.results;
+    results = r.results.filter((e) => (e.categories ?? []).length > 0).slice(0, 50);
   }
   return { q, category, results };
 };

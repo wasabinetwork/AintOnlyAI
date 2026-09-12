@@ -42,6 +42,10 @@
         <div class="name">Coverage</div>
         <div class="count">{pct(m.coverage?.pct)} · {m.coverage?.researched ?? 0}/{m.coverage?.total ?? 0}</div>
       </div>
+      <div class="cat-card" title="Entities with no categories and no description — enrich or delete from /admin">
+        <div class="name">Stubs</div>
+        <div class="count">{m.coverage?.stubs ?? 0} to curate</div>
+      </div>
       <div class="cat-card" title="Relationships per entity">
         <div class="name">Connectivity</div>
         <div class="count">{(m.connectivity?.avg_relationships ?? 0).toFixed(2)} avg · {m.connectivity?.orphans ?? 0} orphans</div>
