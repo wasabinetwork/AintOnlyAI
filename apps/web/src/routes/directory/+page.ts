@@ -8,10 +8,7 @@ export const load: PageLoad = async ({ fetch }) => {
       "/api/v1/browse/categories",
       fetch,
     ),
-    apiGet<{ results: Entity[] }>("/api/v1/entities?sort=recent&limit=200", fetch),
+    apiGet<{ results: Entity[] }>("/api/v1/entities?sort=recent&limit=100&hide_stubs=1", fetch),
   ]);
-  // Thin rows (no categories) stay out of the default listing (same rule as
-  // the homepage) so stubs don't lead the directory.
-  const curated = all.results.filter((e) => (e.categories ?? []).length > 0);
-  return { categories: cats.results, entities: curated.slice(0, 100) };
+  return { categories: cats.results, entities: all.results };
 };

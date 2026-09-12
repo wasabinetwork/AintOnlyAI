@@ -20,12 +20,12 @@ export const load: PageLoad = async ({ url, fetch }) => {
     results = r.results;
   } else {
     // Bare /search is the Explore view: show recently updated entities,
-    // curated only (thin rows filtered, same rule as homepage/directory).
+    // curated only (server-side quarantine).
     const r = await apiGet<{ results: Entity[] }>(
-      "/api/v1/entities?sort=recent&limit=200",
+      "/api/v1/entities?sort=recent&limit=50&hide_stubs=1",
       fetch,
     );
-    results = r.results.filter((e) => (e.categories ?? []).length > 0).slice(0, 50);
+    results = r.results;
   }
   return { q, category, results };
 };

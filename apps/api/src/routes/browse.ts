@@ -101,6 +101,7 @@ browseRouter.get("/category-growth", async (c) => {
 // verified claims (×3). Formula shipped in the response; see docs/API.md.
 browseRouter.get("/criticality", async (c) => {
   const limit = Math.min(Number(c.req.query("limit") ?? 20), 100);
+  const hideStubs = c.req.query("hide_stubs") === "1";
   const r = (await db.execute(sql`
     SELECT e.id, e.slug, e.name, e.type,
       COUNT(DISTINCT CASE WHEN r.predicate IN ('DEPENDS_ON','USES') AND r.object_id = e.id THEN r.subject_id END)::int AS dependents,
@@ -109,6 +110,7 @@ browseRouter.get("/criticality", async (c) => {
     FROM entities e
     LEFT JOIN relationships r ON (r.object_id = e.id OR r.subject_id = e.id)
     LEFT JOIN claims cl ON cl.subject_entity_id = e.id
+    ${hideStubs ? sql`WHERE jsonb_array_length(e.categories) > 0` : sql``}
     GROUP BY e.id
   `)) as any;
   const rows = (r.rows ?? r) as {
@@ -180,6 +182,29 @@ browseRouter.get("/events", async (c) => {
   ].join("\n");
   c.header("content-type", "application/rss+xml");
   return c.text(rss);
+});
+
+// GET /api/v1/browse/layer-flows — cross-category edge counts for the stack
+// diagram (PRD §3): {from, to, count} over categorized endpoints only, both
+// directions collapsed, self-pairs excluded.
+browseRouter.get("/layer-flows", async (c) => {
+  const r = (await db.execute(sql`
+    WITH ec AS (
+      SELECT e.id, v AS category
+      FROM entities e, jsonb_array_elements_text(e.categories) AS v
+    )
+    SELECT LEAST(a.category, b.category) AS a, GREATEST(a.category, b.category) AS b, COUNT(*)::int AS count
+    FROM relationships r
+    JOIN ec a ON a.id = r.subject_id
+    JOIN ec b ON b.id = r.object_id
+    WHERE a.category <> b.category
+    GROUP BY 1, 2 ORDER BY count DESC
+  `)) as any;
+  const rows = (r.rows ?? r) as { a: string; b: string; count: number }[];
+  return c.json({
+    count: rows.length,
+    results: rows.map((x) => ({ from: x.a, to: x.b, count: Number(x.count) })),
+  });
 });
 
 // GET /api/v1/queues — research queues driving the monitor (PRD §26)

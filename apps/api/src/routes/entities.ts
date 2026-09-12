@@ -19,14 +19,18 @@ function parseList(c: any) {
   const rawSort = c.req.query("sort");
   const sort =
     rawSort === "connections" ? "connections" : rawSort === "created" ? "created" : "recent";
-  return { type, category, q, limit, offset, sort };
+  // Stub quarantine for public surfaces: ?hide_stubs=1 excludes rows with
+  // empty categories (metrics/queues/review keep counting them).
+  const hideStubs = c.req.query("hide_stubs") === "1";
+  return { type, category, q, limit, offset, sort, hideStubs };
 }
 
 async function listEntities(c: any, forcedType?: string) {
-  const { type, category, q, limit, offset, sort } = parseList(c);
+  const { type, category, q, limit, offset, sort, hideStubs } = parseList(c);
   const conditions = [];
   const t = forcedType ?? type;
   if (t) conditions.push(eq(entities.type, t));
+  if (hideStubs) conditions.push(sql`jsonb_array_length(${entities.categories}) > 0`);
   if (category)
     conditions.push(sql`${entities.categories} @> to_jsonb(ARRAY[${category}])`);
   if (q) {

@@ -12,6 +12,29 @@
       window.location.href = `/search?q=${encodeURIComponent(query.trim())}`;
     }
   }
+
+  // Ordered stack layers (PRD §3, top = closest to applications).
+  const layers: { label: string; cats: string[] }[] = [
+    { label: "AI Applications", cats: [] },
+    { label: "AI Agents / Software", cats: ["ai_infrastructure_software", "open_source"] },
+    { label: "Models", cats: [] },
+    { label: "Training & Inference", cats: ["compute", "data_centers"] },
+    { label: "Compute", cats: ["compute"] },
+    { label: "Semiconductors", cats: ["semiconductors"] },
+    { label: "Memory", cats: ["memory"] },
+    { label: "Networking", cats: ["networking"] },
+    { label: "Optics", cats: ["optics"] },
+    { label: "Data Centers", cats: ["data_centers"] },
+    { label: "Power & Energy", cats: ["energy"] },
+    { label: "Industrial Supply Chain", cats: ["construction", "logistics", "cooling", "materials"] },
+    { label: "Capital / Policy / Research", cats: ["research"] },
+  ];
+  $: catCount = Object.fromEntries(data.categories.map((c) => [c.category, c.count]));
+  $: layerSize = (cats: string[]) => cats.reduce((a, c) => a + (catCount[c] ?? 0), 0);
+  $: layerFlow = (cats: string[]) =>
+    data.flows
+      .filter((f) => cats.includes(f.from) || cats.includes(f.to))
+      .reduce((a, f) => a + f.count, 0);
 </script>
 
 <section class="hero">
@@ -35,17 +58,70 @@
 <section class="section">
   <div class="container">
     <h2>Explore the AI Stack</h2>
-    <p class="sub">Start from the layers that make AI possible.</p>
-    <div class="grid cat-grid">
-      {#each data.categories as c}
-        <a class="cat-card" href={`/search?category=${encodeURIComponent(c.category)}`}>
-          <div class="name">{c.category.replace(/_/g, " ")}</div>
-          <div class="count">{c.count} entities</div>
-        </a>
+    <p class="sub">Top to bottom: what has to exist for the AI economy to function. Numbers are live cross-layer links.</p>
+    <div class="stack">
+      {#each layers as layer, i}
+        {@const n = layerSize(layer.cats)}
+        {@const flow = layerFlow(layer.cats)}
+        {#if layer.cats.length === 0}
+          <div class="stack-layer stack-empty">
+            <div class="name">{layer.label}</div>
+            <div class="count">taking shape</div>
+          </div>
+        {:else}
+          <a
+            class="stack-layer"
+            href={`/search?category=${encodeURIComponent(layer.cats[0])}`}
+          >
+            <div class="name">{layer.label}</div>
+            <div class="count">{n} entities · {flow} cross-links</div>
+          </a>
+        {/if}
+        {#if i < layers.length - 1}<div class="stack-link" aria-hidden="true">↓</div>{/if}
       {/each}
     </div>
   </div>
 </section>
+
+<style>
+  .stack {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    max-width: 560px;
+  }
+  .stack-layer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    border-radius: 10px;
+    padding: 10px 16px;
+  }
+  a.stack-layer:hover {
+    border-color: var(--accent);
+  }
+  div.stack-layer {
+    cursor: default;
+  }
+  .stack-empty {
+    opacity: 0.45;
+  }
+  .stack-layer .name {
+    font-weight: 600;
+  }
+  .stack-layer .count {
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .stack-link {
+    text-align: center;
+    color: var(--muted);
+    line-height: 1.2;
+    padding: 1px 0;
+  }
+</style>
 
 <div class="container">
   <div class="cols">

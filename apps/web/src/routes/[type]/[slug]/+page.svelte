@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { PageData } from "./$types";
-  import { entityUrl } from "$lib/api";
+  import { API_BASE, entityUrl } from "$lib/api";
 
   export let data: PageData;
   $: entity = data.entity;
@@ -11,14 +11,43 @@
   $: relUrl = (id: string) => `/${nodeType(id)}/${id}`;
   $: outgoing = data.relationships.filter((r) => r.subject_id === entity.id);
   $: incoming = data.relationships.filter((r) => r.object_id === entity.id);
-  // Ecosystem map (PRD §18): 2-hop neighborhood on a radial layout.
-  $: mapNodes = (data.graph?.nodes ?? []).filter((n) => n.id !== entity.id).slice(0, 14);
-  $: mapName = (id: string) =>
-    (data.graph?.nodes ?? []).find((n) => n.id === id)?.name ?? id;
-  $: mapPos = (i: number, n: number) => {
-    const a = (i / Math.max(n, 1)) * Math.PI * 2 - Math.PI / 2;
-    return { x: 140 + 105 * Math.cos(a), y: 140 + 105 * Math.sin(a) };
-  };
+  // Ecosystem map (PRD §18): neighborhood grouped into category bands with
+  // predicate-labeled edges and a depth selector (default 2, server-rendered).
+  let graph = data.graph;
+  let mapDepth = 2;
+  let mapLoading = false;
+  async function setDepth(d: number) {
+    mapDepth = d;
+    mapLoading = true;
+    try {
+      const r = await fetch(`${API_BASE}/api/v1/graph/${entity.id}?depth=${d}`);
+      if (r.ok) graph = await r.json();
+    } catch {
+      // keep previous graph on failure
+    }
+    mapLoading = false;
+  }
+  $: mapNodes = (graph?.nodes ?? []).filter((n) => n.id !== entity.id).slice(0, 18);
+  $: mapBands = (() => {
+    const m = new Map<string, typeof mapNodes>();
+    for (const n of mapNodes) {
+      const cat = ((n as any).categories?.[0] ?? "other").replace(/_/g, " ");
+      if (!m.has(cat)) m.set(cat, []);
+      m.get(cat)!.push(n);
+    }
+    return [...m.entries()].slice(0, 5);
+  })();
+  $: mapPosById = (() => {
+    const pos = new Map<string, { x: number; y: number }>([[entity.id, { x: 150, y: 34 }]]);
+    mapBands.forEach(([_, nodes], bi) => {
+      const y = 104 + bi * 52;
+      nodes.forEach((n, j) => {
+        const x = nodes.length === 1 ? 150 : 28 + j * (244 / (nodes.length - 1));
+        pos.set(n.id, { x, y });
+      });
+    });
+    return pos;
+  })();
   $: shortName = (s: string) => (s.length > 16 ? s.slice(0, 15) + "…" : s);
 </script>
 
@@ -98,28 +127,50 @@
   {#if mapNodes.length}
     <div class="card">
       <h3>Ecosystem Map</h3>
-      <p class="sub">Two-hop neighborhood — click any node to explore.</p>
-      <svg viewBox="0 0 280 280" style="width:100%; max-width:520px; display:block; margin:0 auto;" role="img" aria-label="Ecosystem graph">
-        {#each (data.graph?.edges ?? []) as e}
-          {@const a = mapNodes.findIndex((n) => n.id === (e.subject_id === entity.id ? e.object_id : e.subject_id))}
-          {#if a >= 0}
-            {@const p = mapPos(a, mapNodes.length)}
-            <line x1="140" y1="140" x2={p.x} y2={p.y} stroke="var(--border)" stroke-width="1.5">
-              <title>{e.predicate}</title>
-            </line>
+      <p class="sub">
+        Neighborhood grouped by layer — click any node to explore.
+        Depth:
+        {#each [1, 2, 3] as d}
+          <button
+            class="depth-btn"
+            class:active={mapDepth === d}
+            disabled={mapLoading}
+            on:click={() => setDepth(d)}
+          >{d}</button>
+        {/each}
+        {#if mapLoading}<span class="meta"> loading…</span>{/if}
+      </p>
+      <svg viewBox="0 0 300 360" style="width:100%; max-width:560px; display:block; margin:0 auto;" role="img" aria-label="Ecosystem graph">
+        {#each (graph?.edges ?? []) as e}
+          {@const a = mapPosById.get(e.subject_id)}
+          {@const b = mapPosById.get(e.object_id)}
+          {#if a && b}
+            <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="var(--border)" stroke-width="1.5" />
+            <text
+              x={(a.x + b.x) / 2}
+              y={(a.y + b.y) / 2 - 3}
+              text-anchor="middle"
+              font-size="6.5"
+              fill="var(--muted)"
+            >{e.predicate.replace(/_/g, " ").toLowerCase()}</text>
           {/if}
         {/each}
         <a href={entityUrl(entity)}>
-          <circle cx="140" cy="140" r="17" fill="var(--accent)" />
-          <text x="140" y="144" text-anchor="middle" font-size="9" fill="#fff">{shortName(entity.name)}</text>
+          <circle cx="150" cy="34" r="17" fill="var(--accent)" />
+          <text x="150" y="38" text-anchor="middle" font-size="9" fill="#fff">{shortName(entity.name)}</text>
         </a>
-        {#each mapNodes as n, i}
-          {@const p = mapPos(i, mapNodes.length)}
-          <a href={entityUrl(n)}>
-            <circle cx={p.x} cy={p.y} r="12" fill="var(--surface-2)" stroke="var(--accent)" stroke-width="1.5" />
-            <text x={p.x} y={p.y + 3} text-anchor="middle" font-size="7.5" fill="var(--text)">{shortName(n.name)}</text>
-            <title>{n.name} ({n.type})</title>
-          </a>
+        {#each mapBands as [cat, nodes], bi}
+          <text x="10" y={86 + bi * 52} font-size="9" fill="var(--muted)">{cat}</text>
+          {#each nodes as n}
+            {@const p = mapPosById.get(n.id)}
+            {#if p}
+              <a href={entityUrl(n)}>
+                <circle cx={p.x} cy={p.y} r="12" fill="var(--surface-2)" stroke="var(--accent)" stroke-width="1.5" />
+                <text x={p.x} y={p.y + 3} text-anchor="middle" font-size="7.5" fill="var(--text)">{shortName(n.name)}</text>
+                <title>{n.name} ({n.type})</title>
+              </a>
+            {/if}
+          {/each}
         {/each}
       </svg>
     </div>
@@ -150,3 +201,24 @@
     </p>
   </div>
 </div>
+
+<style>
+  .depth-btn {
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    border-radius: 8px;
+    margin-left: 6px;
+    padding: 2px 10px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .depth-btn.active {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .depth-btn:disabled {
+    opacity: 0.5;
+    cursor: wait;
+  }
+</style>
