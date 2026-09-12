@@ -17,6 +17,22 @@
   let graph = data.graph;
   let mapDepth = 2;
   let mapLoading = false;
+  let asOfDate = "";
+  let asOfLoading = false;
+  let asOfResult: any = null;
+  async function loadAsOf() {
+    if (!asOfDate) return;
+    asOfLoading = true;
+    try {
+      const r = await fetch(
+        `${API_BASE}/api/v1/entities/${entity.id}/history?at=${encodeURIComponent(new Date(asOfDate).toISOString())}`,
+      );
+      if (r.ok) asOfResult = await r.json();
+    } catch {
+      // keep previous result
+    }
+    asOfLoading = false;
+  }
   async function setDepth(d: number) {
     mapDepth = d;
     mapLoading = true;
@@ -228,6 +244,20 @@
   {#if (data.history ?? []).length}
     <div class="card">
       <h3>Timeline</h3>
+      <div style="display:flex; gap:8px; align-items:center; margin-bottom:10px;">
+        <span class="meta">View as of:</span>
+        <input type="date" bind:value={asOfDate} style="background:var(--surface-2); border:1px solid var(--border); color:var(--text); padding:6px 10px; border-radius:8px;" />
+        <button class="depth-btn" on:click={loadAsOf} disabled={!asOfDate || asOfLoading}>Show</button>
+        {#if asOfLoading}<span class="meta">loading…</span>{/if}
+      </div>
+      {#if asOfResult}
+        <div class="card" style="margin:0 0 12px; border-color:var(--accent);">
+          <div><strong>As of {asOfResult.at.slice(0, 10)}</strong> <span class="meta">({asOfResult.applied_events} later events rewound)</span></div>
+          <div class="meta" style="margin-top:4px;">{(asOfResult.entity.description || "(no description)").slice(0, 220)}</div>
+          <div class="meta">Gaps: {(asOfResult.gaps ?? []).join(" · ").slice(0, 220)}</div>
+          <button class="depth-btn" style="margin-top:8px;" on:click={() => (asOfResult = null)}>Clear</button>
+        </div>
+      {/if}
       {#each data.history as h}
         <div class="rel">
           <span><strong>{h.field}</strong> changed</span>

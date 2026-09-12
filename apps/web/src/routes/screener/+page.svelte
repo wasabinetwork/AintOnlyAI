@@ -4,6 +4,21 @@
 
   export let data: PageData;
 
+  let selected: string[] = [];
+
+  function toggleSelect(slug: string) {
+    selected = selected.includes(slug)
+      ? selected.filter((s) => s !== slug)
+      : [...selected, slug].slice(0, 4);
+  }
+
+  function compareParams(): string {
+    const keys = ["a", "b", "c", "d"];
+    const params = new URLSearchParams();
+    selected.slice(0, 4).forEach((s, i) => params.set(keys[i], s));
+    return params.toString();
+  }
+
   function toCSV(): string {
     const head = "name,ticker,type,adjacency,dependents,customers,url";
     const lines = data.rows.map((r: any) =>
@@ -45,17 +60,30 @@
       </select>
       <button class="btn" on:click={download}>Download CSV</button>
     </div>
+    {#if selected.length >= 2}
+      <div style="margin:0 0 12px;">
+        <a class="btn" href={`/compare?${compareParams()}`}>Compare {selected.length} selected ⇄</a>
+      </div>
+    {/if}
     <div class="entity-list">
       {#each data.rows as r}
-        <a class="entity-row" href={entityUrl({ type: r.type, slug: r.slug })}>
-          <div>
-            <div>{r.name}{r.ticker ? ` (${r.ticker})` : ""}</div>
-            <div class="meta">{r.type.replace(/_/g, " ")} · {r.dependents} dependents · {r.customers} customers</div>
-          </div>
-          {#if r.adjacency !== null}
-            <div class="score">{r.adjacency}</div>
-          {/if}
-        </a>
+        <div class="entity-row" style="display:flex; align-items:center; gap:10px;">
+          <input
+            type="checkbox"
+            title="select to compare"
+            checked={selected.includes(r.slug)}
+            on:change={() => toggleSelect(r.slug)}
+          />
+          <a href={entityUrl({ type: r.type, slug: r.slug })} style="flex:1; display:flex; color:inherit; text-decoration:none; align-items:center;">
+            <div style="flex:1;">
+              <div>{r.name}{r.ticker ? ` (${r.ticker})` : ""}</div>
+              <div class="meta">{r.type.replace(/_/g, " ")} · {r.dependents} dependents · {r.customers} customers</div>
+            </div>
+            {#if r.adjacency !== null}
+              <div class="score">{r.adjacency}</div>
+            {/if}
+          </a>
+        </div>
       {:else}
         <p style="color:var(--muted);">No entities in this view.</p>
       {/each}

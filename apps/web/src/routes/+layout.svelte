@@ -31,6 +31,8 @@
     <nav style="display:flex; gap:20px; font-size:14px; color:var(--muted);">
       <a href="/search">Explore</a>
       <a href="/directory">Directory</a>
+      <a href="/screener">Screener</a>
+      <a href="/metrics">Metrics</a>
       <!-- /admin is intentionally unlisted: gated by Cloudflare Access -->
       <a href={`${API_BASE}/api/v1`} target="_blank" rel="noreferrer">API</a>
     </nav>
@@ -54,8 +56,17 @@
       <div class="footer-heading">Explore</div>
       <a href="/search">Explore</a>
       <a href="/directory">Directory</a>
+      <a href="/screener">Screener</a>
+      <a href="/compare">Compare</a>
       <a href="/metrics">Metrics</a>
+      <a href="/status">Status</a>
+    </div>
+    <div>
+      <div class="footer-heading">Build</div>
       <a href={`${API_BASE}/api/v1`} target="_blank" rel="noreferrer">API</a>
+      <a href="/api-docs">API docs</a>
+      <a href={`${API_BASE}/api/v1/export?format=jsonl`} target="_blank" rel="noreferrer">Dataset export</a>
+      <a href={`${API_BASE}/api/v1/browse/events?format=rss`} target="_blank" rel="noreferrer">Event feed</a>
     </div>
     <div>
       <div class="footer-heading">Connect</div>
@@ -102,7 +113,7 @@
   }
   .footer-grid {
     display: grid;
-    grid-template-columns: 2fr 1fr 1fr 1fr 1fr;
+    grid-template-columns: 2fr 1fr 1fr 1fr 1fr 1fr;
     gap: 28px;
   }
   .contract-row {

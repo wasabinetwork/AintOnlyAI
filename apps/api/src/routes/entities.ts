@@ -119,6 +119,64 @@ entitiesRouter.get("/:id/relationships", async (c) => {
   return c.json({ count: rows.length, results: rows.map(serializeRelationship) });
 });
 
+// GET /api/v1/entities/:id/history?at=ISO — best-effort reconstruction of
+// the entity as of time T: current values rewound through change-events newer
+// than T. Honest about gaps: unwatched fields, pre-tracking history, and
+// relationships/claims are NOT rewound (listed in `gaps`).
+entitiesRouter.get("/:id/history", async (c) => {
+  const idOrSlug = c.req.param("id");
+  const atRaw = c.req.query("at");
+  const at = atRaw ? new Date(atRaw) : null;
+  if (!at || Number.isNaN(at.getTime())) {
+    return c.json({ error: "valid ?at=ISO timestamp required" }, 400);
+  }
+  const [row] = await db
+    .select()
+    .from(entities)
+    .where(or(eq(entities.id, idOrSlug), eq(entities.slug, idOrSlug)))
+    .limit(1);
+  if (!row) return c.json({ error: "not found" }, 404);
+  const evts = await db
+    .select()
+    .from(changeEvents)
+    .where(eq(changeEvents.entityId, row.id));
+  const newer = evts
+    .filter((e) => e.createdAt && new Date(e.createdAt) > at)
+    .sort((a, b) => new Date(b.createdAt!).getTime() - new Date(a.createdAt!).getTime());
+  const recon: Record<string, any> = {
+    description: row.description,
+    website: row.website,
+    country: row.country,
+    metrics: { ...((row.metrics ?? {}) as Record<string, unknown>) },
+  };
+  for (const e of newer) {
+    const v = e.oldValue as any;
+    if (e.field.startsWith("metrics.")) {
+      recon.metrics[e.field.slice(8)] = v;
+    } else if (e.field in recon) {
+      (recon as any)[e.field] = v;
+    }
+  }
+  return c.json({
+    id: row.id,
+    slug: row.slug,
+    at: at.toISOString(),
+    applied_events: newer.length,
+    entity: {
+      ...serializeEntity(row),
+      description: recon.description,
+      website: recon.website,
+      country: recon.country,
+      metrics: recon.metrics,
+    },
+    gaps: [
+      "relationships/claims not rewound (creation timestamps only)",
+      "fields never recorded in change-events cannot be rewound",
+      `no visibility before first tracked event (${evts.length ? "see change-events" : "none recorded"})`,
+    ],
+  });
+});
+
 entitiesRouter.get("/:id/claims", async (c) => {
   const id = c.req.param("id");
   const rows = await db
