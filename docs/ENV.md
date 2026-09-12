@@ -23,6 +23,9 @@ repo. `.env` files are gitignored; `.env.example` documents every key.
 | `OPENAI_MODEL_VERIFICATION` | Model for the Verification agent. |
 | `TAVILY_API_KEY` | Web search (Tavily) — used if set. |
 | `EXA_API_KEY` | Web search (Exa) — used if `TAVILY_API_KEY` is absent. |
+| `GITHUB_TOKEN` | Optional: raises GitHub connector quota (works keyless at low volume). |
+| `GOVINFO_API_KEY` | Optional: GovInfo documents (free signup; connector skipped if unset). |
+| `SAM_API_KEY` | Optional: SAM.gov procurement (free signup; connector skipped if unset). |
 
 The LLM client is **fully provider-agnostic**: point `OPENAI_BASE_URL` at OpenAI,
 OpenRouter, a local vLLM, etc. and set the model name(s) you want.

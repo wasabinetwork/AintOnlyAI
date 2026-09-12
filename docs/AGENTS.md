@@ -60,6 +60,21 @@ fast). See [ENV.md](ENV.md#fallback-providers-quota-failover).
 Uses **Tavily** if `TAVILY_API_KEY` is set, else **Exa** if `EXA_API_KEY` is set. Falls
 back to model knowledge (empty results) when neither is configured.
 
+## Source connectors (`src/lib/connectors/`)
+Typed evidence fetchers that run alongside web search inside `researchEntity`
+(bounded, parallel, soft-failing — a dead source never breaks research).
+Pre-typed results flow through extraction with provenance intact.
+
+| Connector | API (cost) | Source types produced |
+|-----------|-----------|----------------------|
+| `edgar` | SEC EDGAR full-text (free, keyless) | `sec_filing`, `financial_filing` |
+| `github` | GitHub repos (free tier; `GITHUB_TOKEN` raises quota) | `github` |
+| `arxiv` | arXiv API (free, keyless) | `academic_paper` |
+| `openalex` | OpenAlex works (free, keyless) | `academic_paper` |
+| `patents` | USPTO PatentsView (free tier) | `patent` |
+| `stackexchange` | Stack Exchange API (free, keyless) | `dev_community` |
+| `govinfo` | GovInfo + SAM.gov (free signup keys; skipped if unset) | `government_document`, `procurement_announcement` |
+
 ## Endpoints
 - `POST /api/v1/agents/research { name }` → `202` with `proposalId`.
 - `POST /api/v1/agents/discover { vertical }` → candidate list (+ `runId`).

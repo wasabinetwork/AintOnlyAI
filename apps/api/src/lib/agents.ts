@@ -5,6 +5,7 @@ import { proposals, agentRuns, entities, relationships, claims } from "../db/sch
 import { chatJSON, defaultModel } from "./llm";
 import { webSearch, searchProvider } from "./search";
 import { classifySource, publisherOf } from "./sources";
+import { fetchByType } from "./connectors/index";
 import { verifyProposal } from "./verify";
 
 export function slugify(s: string): string {
@@ -53,7 +54,11 @@ interface ResearchPacket {
   }[];
 }
 
-export async function researchEntity(name: string): Promise<{ packet: ResearchPacket; sources: { url: string; title: string; snippet: string }[] }> {
+export async function researchEntity(name: string): Promise<{
+  packet: ResearchPacket;
+  sources: { url: string; title: string; snippet: string }[];
+  connectorCounts: Record<string, number>;
+}> {
   const provider = searchProvider();
   // Flywheel: when the subject already exists, feed its verified knowledge
   // back in so the LLM builds on (never duplicates) the graph and flags
@@ -92,6 +97,17 @@ export async function researchEntity(name: string): Promise<{ packet: ResearchPa
     knownContext = "";
   }
   const results = await webSearch(`${name} what they do AI infrastructure business`, 6);
+  // Typed connectors (SEC, GitHub, arXiv, OpenAlex, patents, Stack Exchange,
+  // gov): pre-typed evidence that flows through extraction with provenance
+  // intact instead of collapsing to "web".
+  const { results: connResults, byConnector } = await fetchByType(name, 2);
+  const connContext =
+    connResults.length > 0
+      ? `\n\nTYPED SOURCES (cite these URLs; each carries its source type — use sec_filing facts for financials, github for code, academic_paper for research claims, patent for IP, dev_community for practitioner evidence):\n` +
+        connResults
+          .map((r, i) => `TYPED ${i + 1} [${r.sourceType}] (${r.title} - ${r.url}):\n${r.content.slice(0, 800)}`)
+          .join("\n\n")
+      : "";
   // Second, ownership-angled pass: product-focused queries rarely surface
   // subsidiaries/acquisitions, so OWNS/ACQUIRED edges would otherwise never
   // be emitted even though the prompt allows them.
@@ -110,7 +126,7 @@ export async function researchEntity(name: string): Promise<{ packet: ResearchPa
       : "";
 
   const prompt = `Research the entity "${name}" for an AI-infrastructure knowledge graph.
-${provider !== "none" ? `Use the sources below (prefer statements you can tie to a SOURCE URL).\n\n${context}${ownContext}${knownContext}` : "Use your knowledge and provide plausible source URLs."}
+${provider !== "none" ? `Use the sources below (prefer statements you can tie to a SOURCE URL).\n\n${context}${ownContext}${connContext}${knownContext}` : "Use your knowledge and provide plausible source URLs."}
 
 Return JSON:
 {
@@ -128,7 +144,14 @@ Return JSON:
       { role: "user", content: prompt },
     ],
   });
-  return { packet, sources: results.map((r) => ({ url: r.url, title: r.title, snippet: r.content.slice(0, 300) })) };
+  return {
+    packet,
+    sources: [
+      ...results.map((r) => ({ url: r.url, title: r.title, snippet: r.content.slice(0, 300) })),
+      ...connResults.map((r) => ({ url: r.url, title: r.title, snippet: r.content.slice(0, 300) })),
+    ],
+    connectorCounts: byConnector,
+  };
 }
 
 export interface ResearchOutcome {
@@ -274,7 +297,7 @@ export async function runResearch(name: string): Promise<ResearchOutcome> {
   });
 
   try {
-    const { packet } = await researchEntity(name);
+    const { packet, connectorCounts } = await researchEntity(name);
     const entityName = packet.entity.name;
     const { entities, relationships, claims, sources, metrics } =
       await extractResearch(packet);
@@ -298,7 +321,7 @@ export async function runResearch(name: string): Promise<ResearchOutcome> {
 
     await db
       .update(agentRuns)
-      .set({ status: "finished", finishedAt: new Date(), metrics: { proposal_id: row.id, relationships: relationships.length, claims: claims.length } })
+      .set({ status: "finished", finishedAt: new Date(), metrics: { proposal_id: row.id, relationships: relationships.length, claims: claims.length, connectors: connectorCounts } })
       .where(eq(agentRuns.id, runId));
 
     return { proposalId: row.id, entityName, relationships: relationships.length, claims: claims.length, agentRunId: runId };

@@ -18,6 +18,7 @@
     "@hono/node-server": "^1.13.0",
     "@hono/zod-validator": "^0.4.1",
     "drizzle-orm": "^0.36.0",
+    "fast-xml-parser": "^5.11.1",
     "hono": "^4.6.0",
     "pg": "^8.13.0",
     "zod": "^3.23.8"
