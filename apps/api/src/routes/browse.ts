@@ -191,9 +191,12 @@ browseRouter.get("/events", async (c) => {
     ),
     "</channel></rss>",
   ].join("\n");
-  c.header("content-type", "application/rss+xml; charset=utf-8");
-  c.header("x-content-type-options", "nosniff");
-  return c.text(rss);
+  // Headers passed here: c.text() would otherwise overwrite content-type
+  // with text/plain.
+  return c.text(rss, 200, {
+    "content-type": "application/rss+xml; charset=utf-8",
+    "x-content-type-options": "nosniff",
+  });
 });
 
 // GET /api/v1/browse/layer-flows — cross-category edge counts for the stack
