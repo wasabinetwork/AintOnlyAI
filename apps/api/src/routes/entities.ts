@@ -32,6 +32,12 @@ async function listEntities(c: any, forcedType?: string) {
   const t = forcedType ?? type;
   if (t) conditions.push(eq(entities.type, t));
   if (hideStubs) conditions.push(sql`jsonb_array_length(${entities.categories}) > 0`);
+  if (c.req.query("verified") === "1") {
+    conditions.push(sql`${entities.lastVerifiedAt} IS NOT NULL`);
+  }
+  if (c.req.query("has_ticker") === "1") {
+    conditions.push(sql`${entities.ticker} IS NOT NULL AND ${entities.ticker} <> ''`);
+  }
   if (category)
     conditions.push(sql`${entities.categories} @> to_jsonb(ARRAY[${category}])`);
   if (q) {
@@ -70,7 +76,38 @@ entitiesRouter.get("/:id", async (c) => {
     .where(or(eq(entities.id, idOrSlug), eq(entities.slug, idOrSlug)))
     .limit(1);
   if (!row) return c.json({ error: "not found" }, 404);
-  return c.json(serializeEntity(row));
+  const base = serializeEntity(row);
+  // ?explain=1 — adjacency provenance (PRD §19: never a black box).
+  // Scores are curator/seed-assigned baselines refined by research; the
+  // explanation exposes the signals visible around the score, not a formula.
+  if (c.req.query("explain") === "1") {
+    const [rels, clms] = await Promise.all([
+      db
+        .select({ id: relationships.id })
+        .from(relationships)
+        .where(or(eq(relationships.subjectId, row.id), eq(relationships.objectId, row.id))),
+      db
+        .select({ verified: claims.verified })
+        .from(claims)
+        .where(eq(claims.subjectEntityId, row.id)),
+    ]);
+    const verified = clms.filter((x) => x.verified).length;
+    return c.json({
+      ...base,
+      adjacency_explanation: {
+        score: base.ai_adjacency_score,
+        provenance:
+          "Curator-assigned baseline (seed) refined by agent research; no closed formula.",
+        signals: {
+          relationships: rels.length,
+          claims: clms.length,
+          verified_claims: verified,
+          categories: (row.categories ?? []).length,
+        },
+      },
+    });
+  }
+  return c.json(base);
 });
 
 entitiesRouter.get("/:id/relationships", async (c) => {

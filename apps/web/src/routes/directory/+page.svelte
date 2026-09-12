@@ -42,3 +42,23 @@
     </div>
   </div>
 </section>
+
+<section class="section" style="padding-top:0;">
+  <div class="container">
+    <h2>White space</h2>
+    <p class="sub">
+      {data.gaps.orphans.count} orphaned entities · {data.gaps.unverified_claims.count} unverified claims —
+      under-mapped corners of the graph where research pays off most.
+    </p>
+    <div class="entity-list">
+      {#each data.gaps.orphans.sample as o}
+        <a class="entity-row" href={entityUrl({ type: o.type, slug: o.slug })}>
+          <div>
+            <div>{o.name}</div>
+            <div class="meta">orphan · needs relationships</div>
+          </div>
+        </a>
+      {/each}
+    </div>
+  </div>
+</section>

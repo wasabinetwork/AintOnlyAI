@@ -20,15 +20,19 @@ export const load: PageLoad = async ({ params, fetch }) => {
     throw redirect(301, `/${entity.type}/${slug}`);
   }
   try {
-    const [rels, clms, graph] = await Promise.all([
+    const [rels, clms, graph, hist] = await Promise.all([
       apiGet<{ results: Relationship[] }>(`/api/v1/entities/${slug}/relationships`, fetch),
       apiGet<{ results: Claim[] }>(`/api/v1/entities/${slug}/claims`, fetch),
       apiGet<{ nodes: Entity[]; edges: { subject_id: string; predicate: string; object_id: string }[] }>(
         `/api/v1/graph/${entity.id}?depth=2`,
         fetch,
       ).catch(() => ({ nodes: [], edges: [] })),
+      apiGet<{ results: { field: string; old_value: unknown; new_value: unknown; created_at: string }[] }>(
+        `/api/v1/browse/change-events?entity_id=${entity.id}&limit=30`,
+        fetch,
+      ).catch(() => ({ results: [] })),
     ]);
-    return { entity, relationships: rels.results, claims: clms.results, graph };
+    return { entity, relationships: rels.results, claims: clms.results, graph, history: hist.results };
   } catch (e) {
     throw error(500, e instanceof Error ? e.message : "Failed to load entity data");
   }

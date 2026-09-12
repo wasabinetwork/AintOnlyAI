@@ -4,6 +4,7 @@
 
   export let data: PageData;
   $: entity = data.entity;
+  let verifiedOnly = false;
   // Relationship rows carry only endpoint IDs: resolve types through the
   // loaded graph nodes, falling back to /company/ (which 301s to canonical).
   $: nodeType = (id: string) =>
@@ -78,6 +79,12 @@
     <div class="card">
       <h3>What They Do</h3>
       <p style="color:var(--muted); line-height:1.6;">{entity.metrics.what_they_do}</p>
+    </div>
+  {/if}
+  {#if entity.metrics?.ai_revenue_exposure}
+    <div class="card">
+      <h3>AI Revenue Exposure</h3>
+      <p style="color:var(--muted); line-height:1.6;">{entity.metrics.ai_revenue_exposure}</p>
     </div>
   {/if}
   {#if entity.description}
@@ -180,8 +187,13 @@
 
   {#if data.claims.length}
     <div class="card">
-      <h3>Claims &amp; Evidence</h3>
-      {#each data.claims as c}
+      <h3>
+        Claims &amp; Evidence
+        <label class="meta" style="font-weight:normal; margin-left:10px;">
+          <input type="checkbox" bind:checked={verifiedOnly} /> verified only
+        </label>
+      </h3>
+      {#each data.claims.filter((c) => !verifiedOnly || c.verified) as c (c.id)}
         <div class="claim">
           <div>{c.statement}</div>
           <div style="margin-top:4px; font-size:12px; color:var(--muted);">
@@ -206,6 +218,23 @@
               {/each}
             </div>
           {/if}
+        </div>
+      {:else}
+        <p class="sub">No verified claims yet — uncheck to see all.</p>
+      {/each}
+    </div>
+  {/if}
+
+  {#if (data.history ?? []).length}
+    <div class="card">
+      <h3>Timeline</h3>
+      {#each data.history as h}
+        <div class="rel">
+          <span><strong>{h.field}</strong> changed</span>
+          <span class="meta" style="margin-left:auto;">{String(h.created_at).slice(0, 10)}</span>
+        </div>
+        <div class="meta" style="margin:2px 0 8px;">
+          {JSON.stringify(h.old_value)?.slice(0, 140)} → {JSON.stringify(h.new_value)?.slice(0, 140)}
         </div>
       {/each}
     </div>

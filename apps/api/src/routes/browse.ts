@@ -17,12 +17,21 @@ browseRouter.get("/search", async (c) => {
   const q = c.req.query("q") ?? "";
   const limit = Math.min(Number(c.req.query("limit") ?? 30), 100);
   const like = `%${q}%`;
+  // Faceted search: keyword + type + category + verified combine server-side.
+  const conditions = [
+    sql`(${entities.name} ILIKE ${like} OR ${entities.description} ILIKE ${like} OR ${entities.categories}::text ILIKE ${like})`,
+  ];
+  const type = c.req.query("type");
+  if (type) conditions.push(eq(entities.type, type));
+  const category = c.req.query("category");
+  if (category) conditions.push(sql`${entities.categories} @> to_jsonb(ARRAY[${category}])`);
+  if (c.req.query("verified") === "1") {
+    conditions.push(sql`${entities.lastVerifiedAt} IS NOT NULL`);
+  }
   const rows = await db
     .select()
     .from(entities)
-    .where(
-      sql`(${entities.name} ILIKE ${like} OR ${entities.description} ILIKE ${like} OR ${entities.categories}::text ILIKE ${like})`,
-    )
+    .where(and(...conditions))
     .limit(limit);
   return c.json({ count: rows.length, results: rows.map(serializeEntity) });
 });
@@ -38,7 +47,7 @@ browseRouter.get("/categories", async (c) => {
   return c.json({ count: results.length, results });
 });
 
-// GET /api/v1/relationships?subject=&object=&predicate=
+// GET /api/v1/relationships?subject=&object=&predicate=&verified=
 browseRouter.get("/relationships", async (c) => {
   const conditions = [];
   const subject = c.req.query("subject");
@@ -47,6 +56,7 @@ browseRouter.get("/relationships", async (c) => {
   if (subject) conditions.push(eq(relationships.subjectId, subject));
   if (object) conditions.push(eq(relationships.objectId, object));
   if (predicate) conditions.push(eq(relationships.predicate, predicate));
+  if (c.req.query("verified") === "1") conditions.push(eq(relationships.verified, true));
   const rows = await db
     .select()
     .from(relationships)
@@ -55,13 +65,14 @@ browseRouter.get("/relationships", async (c) => {
   return c.json({ count: rows.length, results: rows.map(serializeRelationship) });
 });
 
-// GET /api/v1/claims?subject=&predicate=
+// GET /api/v1/claims?subject=&predicate=&verified=
 browseRouter.get("/claims", async (c) => {
   const conditions = [];
   const subject = c.req.query("subject");
   const predicate = c.req.query("predicate");
   if (subject) conditions.push(eq(claims.subjectEntityId, subject));
   if (predicate) conditions.push(eq(claims.predicate, predicate));
+  if (c.req.query("verified") === "1") conditions.push(eq(claims.verified, true));
   const rows = await db
     .select()
     .from(claims)
@@ -222,6 +233,17 @@ browseRouter.get("/layer-flows", async (c) => {
   });
 });
 
+// GET /api/v1/changelog — API/platform changelog (repo CHANGELOG.md).
+browseRouter.get("/changelog", async (c) => {
+  try {
+    const { readFile } = await import("node:fs/promises");
+    const text = await readFile("./CHANGELOG.md", "utf8");
+    return c.json({ source: "CHANGELOG.md", markdown: text });
+  } catch {
+    return c.json({ source: null, markdown: "" }, 404);
+  }
+});
+
 // GET /api/v1/queues — research queues driving the monitor (PRD §26)
 browseRouter.get("/queues", async (c) => {
   const sample = Math.min(Number(c.req.query("limit") ?? 10), 50);
@@ -245,7 +267,7 @@ browseRouter.get("/queues", async (c) => {
     sql`SELECT COUNT(*)::int AS count FROM entities e WHERE NOT EXISTS (SELECT 1 FROM relationships r WHERE r.subject_id = e.id OR r.object_id = e.id)`,
   );
   const orphanSample = await q(
-    sql`SELECT e.id, e.slug, e.name FROM entities e WHERE NOT EXISTS (SELECT 1 FROM relationships r WHERE r.subject_id = e.id OR r.object_id = e.id) LIMIT ${sample}`,
+    sql`SELECT e.id, e.slug, e.name, e.type FROM entities e WHERE NOT EXISTS (SELECT 1 FROM relationships r WHERE r.subject_id = e.id OR r.object_id = e.id) LIMIT ${sample}`,
   );
   const unverCount = await q<{ count: string }>(
     sql`SELECT COUNT(*)::int AS count FROM claims WHERE verified = false`,
@@ -505,9 +527,11 @@ browseRouter.get("/metrics/history", async (c) => {
 // GET /api/v1/change-events — field-level change history (PRD §24)
 browseRouter.get("/change-events", async (c) => {
   const limit = Math.min(Number(c.req.query("limit") ?? 50), 200);
+  const entityId = c.req.query("entity_id");
   const rows = await db
     .select()
     .from(changeEvents)
+    .where(entityId ? eq(changeEvents.entityId, entityId) : undefined)
     .orderBy(desc(changeEvents.createdAt))
     .limit(limit);
   return c.json({

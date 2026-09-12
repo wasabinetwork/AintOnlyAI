@@ -12,6 +12,14 @@
       window.location.href = `/search?q=${encodeURIComponent(query.trim())}`;
     }
   }
+
+  function toggleVerified(e: Event) {
+    const params = new URLSearchParams(window.location.search);
+    const box = e.target as HTMLInputElement | null;
+    if (box && box.checked) params.set("verified", "1");
+    else params.delete("verified");
+    window.location.search = params.toString();
+  }
 </script>
 
 <section class="section">
@@ -20,6 +28,10 @@
       <input type="text" placeholder="Search the directory..." bind:value={query} />
       <button type="submit">Search</button>
     </form>
+    <label class="meta" style="display:flex; align-items:center; gap:6px; margin-top:10px;">
+      <input type="checkbox" checked={data.verified} on:change={toggleVerified} />
+      Verified only
+    </label>
 
     <h2 style="margin-top:28px;">
       {data.q ? `Results for "${data.q}"` : data.category ? `Category: ${data.category.replace(/_/g, " ")}` : "Browse all entities"}
