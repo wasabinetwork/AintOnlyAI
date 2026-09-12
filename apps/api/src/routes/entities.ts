@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { eq, and, or, sql, desc } from "drizzle-orm";
 import { db } from "../db";
-import { entities, relationships, claims, changeEvents } from "../db/schema";
+import { entities, relationships, claims, changeEvents, events } from "../db/schema";
 import {
   serializeEntity,
   serializeRelationship,
@@ -165,8 +165,8 @@ export function buildTypeRouter(type: string) {
 }
 
 // DELETE /api/v1/entities/:slug (admin-only) — FK-safe junk removal:
-// relationships, claims, and change-events referencing the row go first,
-// then the entity itself. Returns what was removed. No soft-delete:
+// relationships, claims, change-events, and events referencing the row go
+// first, then the entity itself. Returns what was removed. No soft-delete:
 // deletions are deliberate, confirm-guarded, curator-driven acts.
 entitiesRouter.delete("/:id", protect(), async (c) => {
   const idOrSlug = c.req.param("id");
@@ -188,6 +188,7 @@ entitiesRouter.delete("/:id", protect(), async (c) => {
     )
     .returning({ id: claims.id });
   await db.delete(changeEvents).where(eq(changeEvents.entityId, row.id));
+  await db.delete(events).where(eq(events.entityId, row.id));
   await db.delete(entities).where(eq(entities.id, row.id));
   return c.json({
     id: row.id,
