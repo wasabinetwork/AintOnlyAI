@@ -257,6 +257,7 @@ browseRouter.get("/queues", async (c) => {
 // revision (researched × verified_share × capped orphan-penalized
 // connectivity × SLA freshness). The dashboard leads with v2.
 async function computeMetrics(period: number) {
+  await ensureSchemaColumns();
   const one = async <T>(s: ReturnType<typeof sql>): Promise<T> => {
     const r = (await db.execute(s)) as any;
     const rows = (r.rows ?? r) as T[];
@@ -391,13 +392,18 @@ browseRouter.get("/metrics", async (c) => {
   return c.json(await computeMetrics(period));
 });
 
-// Metric snapshots table: created on first write (no external migration
-// needed — the API owns its schema here, same as the one-shot remediations).
-// Also carries additive-only column migrations for the same reason.
-async function ensureSnapshotsTable() {
+// Additive-only schema ensures (no external migration needed — the API owns
+// its schema here; drizzle schema.ts is source of truth). IF NOT EXISTS makes
+// these safe to run on hot paths; Postgres short-circuits when present.
+export async function ensureSchemaColumns() {
   await db.execute(sql`
     ALTER TABLE relationships ADD COLUMN IF NOT EXISTS verified BOOLEAN NOT NULL DEFAULT false
   `);
+}
+
+// Metric snapshots table: created on first write (same pattern as above).
+async function ensureSnapshotsTable() {
+  await ensureSchemaColumns();
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS metric_snapshots (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

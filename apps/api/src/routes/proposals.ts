@@ -6,6 +6,7 @@ import { proposals, entities, relationships, claims, sources, agentRuns, changeE
 import { emitEvent } from "../lib/events";
 import { protect } from "../lib/auth";
 import { resolveSourceType, publisherOf } from "../lib/sources";
+import { ensureSchemaColumns } from "./browse";
 import {
   ENTITY_TYPES,
   PREDICATES,
@@ -64,6 +65,7 @@ export function slugify(s: string): string {
 // Accepts agent-style payloads: entities/relationships/claims referenced by slug,
 // and claims/sources carrying URLs (sources are created on the fly).
 export async function materialize(payload: any) {
+  await ensureSchemaColumns();
   const idBySlug = new Map<string, string>();
   const usedIds = new Set<string>();
 
