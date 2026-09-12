@@ -100,6 +100,7 @@ export async function scanAnnouncements(limit = 3): Promise<AnnouncementResult> 
           ner = extractFirstJSON(
             await chatCompletion({
               model: defaultModel("discovery"),
+              role: "discovery",
               messages: nerMessages(false) as any,
             }),
           );
@@ -108,6 +109,7 @@ export async function scanAnnouncements(limit = 3): Promise<AnnouncementResult> 
           ner = extractFirstJSON(
             await chatCompletion({
               model: defaultModel("discovery"),
+              role: "discovery",
               messages: nerMessages(true) as any,
             }),
           );

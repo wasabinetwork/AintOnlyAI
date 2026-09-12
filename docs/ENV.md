@@ -27,6 +27,19 @@ repo. `.env` files are gitignored; `.env.example` documents every key.
 The LLM client is **fully provider-agnostic**: point `OPENAI_BASE_URL` at OpenAI,
 OpenRouter, a local vLLM, etc. and set the model name(s) you want.
 
+## Fallback providers (quota failover)
+
+| Variable | Purpose |
+|----------|---------|
+| `ORCA_BASE_URL` / `ORCA_API_KEY` | Orca Router fallback (default models: `z-ai/glm-5.3-flash-free`, `deepseek/deepseek-v4-flash-free`, `tencent/hy3-free`). |
+| `ORCA_MODEL` + `ORCA_MODEL_DISCOVERY/RESEARCH/EXTRACT/VERIFICATION` | Optional default / per-role overrides. |
+| `BAI_BASE_URL` / `BAI_API_KEY` | b.ai fallback (default models: `deepseek-v4-flash`, `deepseek-v4-flash-vision-exp`, `hy3`, `mimo-v2.5`, `qwen3.8-flash`). |
+| `BAI_MODEL` + `BAI_MODEL_DISCOVERY/RESEARCH/EXTRACT/VERIFICATION` | Optional default / per-role overrides. |
+
+Failover triggers on 429/5xx/timeouts only (models tried in order, then next
+provider); 400/401/404 fail fast. Failovers are logged (`[llm] served by
+fallback …`). Set the keys in Coolify env (same as `OPENAI_API_KEY`).
+
 ## Web (`apps/web`, set in Cloudflare Pages)
 
 | Variable | Purpose |

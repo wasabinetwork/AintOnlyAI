@@ -60,6 +60,7 @@ export async function summarizeEntity(slug: string): Promise<EntitySummary & { r
       neighbors.find((n) => n.id === id)?.name ?? id ?? "(unknown)";
     const summary = await chatJSON<EntitySummary>({
       model: defaultModel("research"),
+      role: "research",
       messages: [
         {
           role: "system",

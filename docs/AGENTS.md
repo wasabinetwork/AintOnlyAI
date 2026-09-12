@@ -52,6 +52,10 @@ Fully env-driven — no provider hardcoded:
 
 Point it at OpenAI, OpenRouter, Together, a local vLLM, etc.
 
+**Quota failover:** when `ORCA_*` / `BAI_*` are configured, 429/5xx/timeouts walk
+each provider's models in order then move to the next provider (400/401/404 fail
+fast). See [ENV.md](ENV.md#fallback-providers-quota-failover).
+
 ## Web search (`src/lib/search.ts`)
 Uses **Tavily** if `TAVILY_API_KEY` is set, else **Exa** if `EXA_API_KEY` is set. Falls
 back to model knowledge (empty results) when neither is configured.

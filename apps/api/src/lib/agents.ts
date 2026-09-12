@@ -120,6 +120,7 @@ Return JSON:
 
   const packet = await chatJSON<ResearchPacket>({
     model: defaultModel("research"),
+    role: "research",
     messages: [
       { role: "system", content: SYSTEM },
       { role: "user", content: prompt },
@@ -322,6 +323,7 @@ export async function runDiscovery(
 Return JSON: { "candidates": [ { "name", "type" (company|research_lab|project|technology|product|university|facility), "reason" } ] }`;
     const data = await chatJSON<{ candidates: CandidateEntity[] }>({
       model: defaultModel("discovery"),
+      role: "discovery",
       messages: [
         { role: "system", content: SYSTEM },
         { role: "user", content: prompt },

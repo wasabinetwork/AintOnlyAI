@@ -134,6 +134,7 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
           supported: { i: number; supported: boolean; reason: string }[];
         }>({
           model: defaultModel("verify"),
+          role: "verify",
           messages: [
             {
               role: "system",
