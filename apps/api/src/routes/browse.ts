@@ -237,7 +237,16 @@ browseRouter.get("/layer-flows", async (c) => {
 browseRouter.get("/changelog", async (c) => {
   try {
     const { readFile } = await import("node:fs/promises");
-    const text = await readFile("./CHANGELOG.md", "utf8");
+    let text: string | null = null;
+    for (const p of ["./CHANGELOG.md", "/app/CHANGELOG.md", "../CHANGELOG.md"]) {
+      try {
+        text = await readFile(p, "utf8");
+        break;
+      } catch {
+        continue;
+      }
+    }
+    if (!text) return c.json({ source: null, markdown: "" }, 404);
     return c.json({ source: "CHANGELOG.md", markdown: text });
   } catch {
     return c.json({ source: null, markdown: "" }, 404);
