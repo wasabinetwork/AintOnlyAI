@@ -4,14 +4,22 @@ import { apiGet } from "$lib/api";
 import type { Entity, Relationship, Claim } from "@aintonlyai/shared";
 
 export const load: PageLoad = async ({ params, fetch }) => {
+  const slug = params.slug.toLowerCase().trim();
+  let entity: Entity;
   try {
-    const slug = params.slug.toLowerCase().trim();
-    const entity = await apiGet<Entity>(`/api/v1/entities/${slug}`, fetch);
-    // Canonical URLs are /{type}/{slug}: wrong-type URLs 301 to canonical
-    // (e.g. /company/h100 -> /product/h100).
-    if (entity.type !== params.type) {
-      throw redirect(301, `/${entity.type}/${slug}`);
-    }
+    entity = await apiGet<Entity>(`/api/v1/entities/${slug}`, fetch);
+  } catch {
+    // Only a genuine entity-miss is a 404. Sub-fetch failures below surface
+    // as 500s so a sick endpoint can never again disguise itself as missing
+    // data (see: claims outage rendering every page "not found").
+    throw error(404, "Entity not found");
+  }
+  // Canonical URLs are /{type}/{slug}: wrong-type URLs 301 to canonical
+  // (e.g. /company/h100 -> /product/h100).
+  if (entity.type !== params.type) {
+    throw redirect(301, `/${entity.type}/${slug}`);
+  }
+  try {
     const [rels, clms, graph] = await Promise.all([
       apiGet<{ results: Relationship[] }>(`/api/v1/entities/${slug}/relationships`, fetch),
       apiGet<{ results: Claim[] }>(`/api/v1/entities/${slug}/claims`, fetch),
@@ -22,7 +30,6 @@ export const load: PageLoad = async ({ params, fetch }) => {
     ]);
     return { entity, relationships: rels.results, claims: clms.results, graph };
   } catch (e) {
-    if (e && typeof e === "object" && "status" in e && (e as any).status >= 300 && (e as any).status < 400) throw e;
-    throw error(404, "Entity not found");
+    throw error(500, e instanceof Error ? e.message : "Failed to load entity data");
   }
 };

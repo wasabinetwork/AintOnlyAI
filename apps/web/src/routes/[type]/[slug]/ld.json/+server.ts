@@ -46,6 +46,10 @@ export const GET: RequestHandler = async ({ params, fetch }) => {
     return json(ld);
   } catch (e) {
     if (e && typeof e === "object" && "status" in e && (e as any).status >= 300 && (e as any).status < 400) throw e;
-    return json({ message: "Entity not found" }, { status: 404, headers: { "cache-control": "no-store" } });
+    const msg = e instanceof Error ? e.message : "";
+    if (/failed: 404\b/.test(msg)) {
+      return json({ message: "Entity not found" }, { status: 404, headers: { "cache-control": "no-store" } });
+    }
+    return json({ message: "Upstream API error", detail: msg }, { status: 502, headers: { "cache-control": "no-store" } });
   }
 };

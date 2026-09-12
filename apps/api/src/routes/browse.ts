@@ -414,6 +414,12 @@ export async function ensureSchemaColumns() {
   await db.execute(sql`
     ALTER TABLE relationships ADD COLUMN IF NOT EXISTS verified BOOLEAN NOT NULL DEFAULT false
   `);
+  await db.execute(sql`
+    ALTER TABLE claims ADD COLUMN IF NOT EXISTS agent_id TEXT
+  `);
+  await db.execute(sql`
+    ALTER TABLE sources ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ
+  `);
 }
 
 // Metric snapshots table: created on first write (same pattern as above).
