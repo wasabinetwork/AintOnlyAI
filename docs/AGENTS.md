@@ -199,6 +199,28 @@ sources by quality band, publisher independence, recency histogram, and
 per-claim asserted-vs-corroborated agreement joined from recent
 verifications. `GET /browse/queues` gained `conflicting_sources`.
 
+## Identity + history + news (§§23–25)
+- **Identity**: extraction emits aliases (legal variants, ticker, domain);
+  verify scores names + aliases + ticker + domain + location
+  (`lib/identity.ts`; ≥0.7 flags, ≥0.9 strong); materialize checks
+  slug → alias → ticker → host before creating rows. `GET /browse/queues`
+  has a `duplicates` queue (ticker collisions + trigram pairs) and proposal
+  pages link prefilled `/admin` merges. Merge repoints history (never
+  deletes); deletes are tombstones (`status=deleted`, rows + history
+  retained, hidden from reads).
+- **Temporal**: `ticker/status/founded/name` are watched change-events and
+  rewindable; `GET /entities/:id/metrics/history?field=` is the per-metric
+  series (20→50→140MW); reads order by `published_at`; `POST
+  /browse/validity/backfill?dry=1` previews `valid_from` repair (earliest
+  cited publication; NULL means unknown).
+- **News stream**: NER classifies into 13 closed kinds (triggers extended:
+  `facility_opening`, `capacity_expansion`, `ipo`, `patent`, `production`;
+  `earnings` extra). Approval materializes a `type:event` row + claim +
+  typed emission (dual storage). Capacity transitions emit
+  `facility_opening` / `capacity_expansion` automatically. Public:
+  `/browse/events?kind=` (+ per-kind RSS), homepage Recent Developments from
+  dated events, kind-aware search group.
+
 ## Invariant (§13)
 Agents propose; evidence supports; validation decides; the database publishes.
 No agent-reachable path writes canonical tables directly: summaries, releases,

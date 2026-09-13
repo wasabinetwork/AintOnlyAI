@@ -126,6 +126,21 @@ export const EVENT_TYPES = [
   "verification.completed",
   "proposal.published",
   "proposal.rejected",
+  // Typed news kinds (spec §25). Subscribed like any other event type;
+  // each delivery carries the news payload {kind, ...detail}.
+  "funding",
+  "acquisition",
+  "ipo",
+  "partnership",
+  "product_launch",
+  "facility_announcement",
+  "facility_opening",
+  "capacity_expansion",
+  "research_publication",
+  "patent",
+  "regulatory_change",
+  "executive_appointment",
+  "production_change",
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 
@@ -133,7 +148,7 @@ export type EventType = (typeof EVENT_TYPES)[number];
 export const EVENT_DESCRIPTIONS: Record<string, string> = {
   "entity.created": "A new entity row entered the graph (materialize or stub).",
   "entity.updated": "Entity fields changed (enrichment, summary, retag).",
-  "entity.deleted": "An entity was admin-deleted (rels/claims cascaded with removal events).",
+  "entity.deleted": "An entity was tombstoned (rows + history retained).",
   "claim.created": "A claim was materialized with its evidence.",
   "claim.changed": "A claim was edited — or removed via entity-delete cascade.",
   "relationship.created": "A relationship edge was materialized.",
@@ -143,7 +158,45 @@ export const EVENT_DESCRIPTIONS: Record<string, string> = {
   "verification.completed": "Verification judged a proposal (verdict in payload).",
   "proposal.published": "A proposal was approved into the graph.",
   "proposal.rejected": "A proposal was rejected (auto-publishes reverted).",
+  // Typed news kinds (spec §25) — emitted on publish paths with the news
+  // payload {kind, entities, amount/capacity/counterparty/location, source}.
+  funding: "Funding round or infrastructure investment announced.",
+  acquisition: "Acquisition or merger announced/closed.",
+  ipo: "IPO filing or listing.",
+  partnership: "Partnership or joint venture announced.",
+  product_launch: "Product launch or release (incl. GitHub releases).",
+  facility_announcement: "New facility / campus announced.",
+  facility_opening: "Facility became operational.",
+  capacity_expansion: "Capacity increase at an existing site.",
+  research_publication: "Major research publication or breakthrough.",
+  patent: "Patent granted or filed.",
+  regulatory_change: "Permit, regulation, or policy decision affecting sites.",
+  executive_appointment: "CEO / leadership appointment or change.",
+  production_change: "Production increase, shutdown, or line change.",
 };
+
+// News kinds are a separate axis from lifecycle EVENT_TYPES (above): they
+// travel inside events.payload ({kind, ...news}) AND as type:event rows.
+// This const is the closed vocabulary for both.
+export const NEWS_EVENT_TYPES = [
+  "funding",
+  "acquisition",
+  "ipo",
+  "partnership",
+  "product_launch",
+  "facility_announcement",
+  "facility_opening",
+  "capacity_expansion",
+  "research_publication",
+  "patent",
+  "regulatory_change",
+  "executive_appointment",
+  "production_change",
+] as const;
+export type NewsEventType = (typeof NEWS_EVENT_TYPES)[number];
+export function isNewsEventType(t: unknown): t is NewsEventType {
+  return typeof t === "string" && (NEWS_EVENT_TYPES as readonly string[]).includes(t);
+}
 
 export const PROPOSAL_STATUSES = ["pending", "approved", "rejected", "published"] as const;
 export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number];

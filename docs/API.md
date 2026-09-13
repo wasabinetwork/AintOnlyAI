@@ -41,10 +41,11 @@ Two credential kinds exist:
 | GET | `/entities/:slug` | Single entity (`?explain=1` adds the full adjacency breakdown: stored score, per-component contributions, weights, formula version). |
 | GET | `/entities/:slug/relationships` | Incoming + outgoing relationships. |
 | GET | `/entities/:slug/claims` | Claims with embedded sources. |
-| GET | `/entities/:slug/history?at=ISO` | Best-effort entity state as of T (rewound change-events + explicit gaps). |
+| GET | `/entities/:slug/history?at=ISO` | Best-effort entity state as of T (rewound change-events incl. ticker/status/founded/name + explicit gaps). |
+| GET | `/entities/:slug/metrics/history?field=` | Per-metric time series (e.g. `capacity_mw`: 20→50→140MW), oldest first. |
 | POST | `/entities/:slug/retaxonomize` | **Admin.** `{categories[], subcategories[]?}` re-tag with change-events. |
-| POST | `/entities/:slug/merge` | **Admin.** Merge into `{into}` slug: repoints rels/claims/events, unions categories/aliases, deletes loser. |
-| DELETE | `/entities/:slug` | **Admin.** FK-safe delete; emits `relationship.removed` / `claim.changed` (removed) for the cascade. |
+| POST | `/entities/:slug/merge` | **Admin.** Merge into `{into}` slug: repoints rels/claims/history/events, unions categories/aliases/tags/metrics, fills ticker, records merge event, deletes loser row. |
+| DELETE | `/entities/:slug` | **Admin.** Tombstone (`status=deleted`): hidden from reads, rows + history retained and queryable via history/evidence. |
 | GET | `/graph/:entityId` | Relationship graph: slug or id accepted, `depth` (default 3, max 6), `dir` (`outgoing`/`incoming`/`both`), `predicate` filter, `category` node filter (root always kept). |
 | GET | `/graph/:entityId/impact` | Removal simulation: downstream with/without the node, criticality breakdown, sample impact paths. |
 | GET | `/entities/:slug/evidence` | §22 breakdown: source quality bands, publisher independence, recency, per-claim agreement. |
@@ -66,8 +67,9 @@ Two credential kinds exist:
 | GET | `/browse/sources/:id` | One source with everything citing it (claims + relationships). |
 | POST | `/browse/sources/backfill` | **Admin.** Fill empty `content_hash` + default `reliability` on existing rows (`?limit`, default 500). |
 | POST | `/browse/freshness/backfill` | **Admin.** Repair NULL research timestamps (`lastResearchedAt=createdAt`, kind-aware next deadline). |
+| POST | `/browse/validity/backfill?dry=1` | **Admin.** Preview/apply `valid_from` repair (earliest cited publication). |
 | GET | `/browse/criticality` | Heuristic bottleneck ranking (dependents×2 + customers + verified×3). |
-| GET | `/browse/events` | Public event feed (`?format=rss` default, or `json`). |
+| GET | `/browse/events` | Public event feed (`?format=rss` default, or `json`; `?kind=` filters news kinds, per-kind RSS). News items carry real headlines. |
 
 ## Ingestion (`propose` tier)
 | Method | Path | Notes |
@@ -139,7 +141,7 @@ with your secret (`X-Webhook-Signature`, sha256).
 | GET | `/browse/metrics?period=30` | Coverage, connectivity, freshness, evidence, confidence, review, discovery buckets, automation estimate, North Star v1 + v2. Rendered at `/metrics`. |
 | POST | `/browse/metrics/snapshot` | **Admin.** Persist a trend-history row (nightly after the monitor run). |
 | GET | `/browse/metrics/history?days=90` | Snapshot trend for the dashboard chart. |
-| GET | `/browse/queues` | Operational research queues (stale, low-confidence, orphans, unverified). |
+| GET | `/browse/queues` | Operational research queues (stale, low-confidence, orphans, unverified, conflicting_sources, duplicates). |
 | GET | `/browse/change-events` | Field-level change history. |
 
 ## Provenance model (spec §§9–11)

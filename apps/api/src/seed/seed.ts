@@ -15,6 +15,7 @@ interface SeedEntity {
   description: string;
   categories: string[];
   subcategories?: string[];
+  aliases?: string[];
   confidence: number;
   aiAdjacencyScore: number;
   rel?: { predicate: Predicate; target: string; confidence: number }[];
@@ -268,6 +269,7 @@ const DATA: SeedEntity[] = [
     slug: "applied-optoelectronics",
     type: "company",
     name: "Applied Optoelectronics",
+    aliases: ["Applied Optoelectronics Inc.", "AAOI", "Applied Opto-Electronics", "ao-inc.com"],
     ticker: "AAOI",
     country: "United States",
     website: "https://ao-inc.com",
@@ -719,6 +721,7 @@ async function main() {
         type: e.type,
         name: e.name,
         slug: e.slug,
+        aliases: e.aliases ?? [],
         description: e.description,
         website: e.website ?? "",
         country: e.country ?? "",

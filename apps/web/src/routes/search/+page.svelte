@@ -107,8 +107,12 @@
             {#each items as c}
               <div class="entity-row">
                 <div>
-                  <div>{c.statement}</div>
-                  <div class="meta">{c.verified ? "✓ verified" : "unverified"} · {String(c.created_at).slice(0, 10)}</div>
+                  <div>{c.title ?? c.statement}</div>
+                  <div class="meta">
+                    {#if c.kind === "news_event"}{String(c.news_kind).replace(/_/g, " ")}{:else}{c.verified ? "✓ verified" : "unverified"}{/if}
+                    · {String(c.created_at).slice(0, 10)}
+                    {#if c.url} · <a style="color:var(--accent);" href={c.url} target="_blank" rel="noreferrer">source</a>{/if}
+                  </div>
                 </div>
               </div>
             {/each}

@@ -1,7 +1,10 @@
 <script lang="ts">
   import type { PageData, ActionData } from "./$types";
+  import { page } from "$app/stores";
   export let data: PageData;
   export let form: ActionData;
+  $: mergeLoser = $page.url.searchParams.get("merge_loser") ?? "";
+  $: mergeWinner = $page.url.searchParams.get("merge_winner") ?? "";
 
   $: grouped = {
     pending: data.all.filter((p) => p.status === "pending"),
@@ -129,12 +132,14 @@
       <form method="POST" action="?/mergeEntities" style="display:flex; gap:10px; margin-top:12px; flex-wrap:wrap;">
         <input
           name="loser"
-          placeholder="loser slug (absorbed + deleted)"
+          placeholder="loser slug (absorbed; history repointed to winner)"
+          value={mergeLoser}
           style="flex:1; min-width:140px; background:var(--surface-2); border:1px solid var(--border); color:var(--text); padding:12px 14px; border-radius:10px;"
         />
         <input
           name="winner"
           placeholder="winner slug (kept)"
+          value={mergeWinner}
           style="flex:1; min-width:140px; background:var(--surface-2); border:1px solid var(--border); color:var(--text); padding:12px 14px; border-radius:10px;"
         />
         <input

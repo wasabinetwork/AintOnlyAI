@@ -5,6 +5,7 @@ import { proposals, entities, agentRuns } from "../db/schema";
 import { chatJSON, defaultModel } from "./llm";
 import { emitEvent } from "./events";
 import { canonicalPredicate, isEntityType } from "@aintonlyai/shared";
+import { scoreIdentity } from "./identity";
 import { extractUrls } from "./search";
 import { materialize } from "../routes/proposals";
 
@@ -95,13 +96,11 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
       detail: `${badTypes} invalid types, ${badPreds} invalid predicates`,
     });
 
-    // 4. Overlap with the existing graph: exact matches are enrichment
-    // targets (fine), but NEAR-duplicates (substring containment or high
-    // token overlap on distinct slugs) fail the check — the reviewer should
-    // merge first, not publish a fork. Scored, no LLM needed.
-    const existing = await db
-      .select({ slug: entities.slug, name: entities.name })
-      .from(entities);
+    // 4. Identity resolution (§23): exact matches are enrichment targets
+    // (fine), but multi-signal near-duplicates (names, aliases, tickers,
+    // domains, locations) fail the check — the reviewer should merge first,
+    // not publish a fork. Shared scorer in lib/identity.
+    const existing = await db.select().from(entities);
     const existSlugs = new Set(existing.map((r) => r.slug));
     const existNames = new Set(existing.map((r) => r.name.toLowerCase()));
     const dupes = ents
@@ -110,22 +109,29 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
         return existSlugs.has(s) || existNames.has((e.name ?? "").toLowerCase());
       })
       .map((e) => e.slug ?? e.name);
-    const tok = (s: string) =>
-      new Set(s.toLowerCase().replace(/[^a-z0-9]+/g, " ").split(" ").filter((w) => w.length >= 3));
-    const nearDupes: string[] = [];
+    const nearDupes: { pair: string; score: number; signals: string[] }[] = [];
     for (const e of ents) {
-      const name = (e.name ?? "").toLowerCase();
-      if (name.length < 5) continue;
+      const candSlug = e.slug ?? slugify(e.name ?? "");
+      const cand = {
+        name: e.name,
+        aliases: e.aliases,
+        ticker: e.ticker,
+        website: e.website,
+        country: e.country,
+        type: e.type,
+      };
       for (const r of existing) {
-        const rn = r.name.toLowerCase();
-        if (rn.length < 5 || r.slug === (e.slug ?? slugify(e.name ?? ""))) continue;
-        const contains = rn.includes(name) || name.includes(rn);
-        const a = tok(name);
-        const b = tok(rn);
-        const inter = [...a].filter((w) => b.has(w)).length;
-        const overlap = inter / Math.max(1, Math.min(a.size, b.size));
-        if (contains || overlap >= 0.6) {
-          nearDupes.push(`${e.slug ?? e.name} ~ ${r.slug}`);
+        if (r.slug === candSlug) continue;
+        const { score, signals } = scoreIdentity(cand, {
+          name: r.name,
+          aliases: r.aliases as string[],
+          ticker: r.ticker,
+          website: r.website,
+          country: r.country,
+          type: r.type,
+        });
+        if (score >= 0.7) {
+          nearDupes.push({ pair: `${candSlug} ~ ${r.slug}`, score, signals });
           break;
         }
       }
@@ -142,7 +148,7 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
       checks.push({
         name: "near_dupe_warning",
         pass: false,
-        detail: `possible forks: ${nearDupes.join("; ")} — merge before publishing`,
+        detail: `possible forks: ${nearDupes.map((d) => `${d.pair} (${d.score.toFixed(2)}: ${d.signals.join(",")})`).join("; ")} — merge before publishing`,
       });
     }
 

@@ -39,6 +39,7 @@ interface ResearchPacket {
     founded?: number | null;
     categories: string[];
     tags?: string[];
+    aliases?: string[];
     subcategories?: string[];
     ticker?: string | null;
     // Facility/site fields (PRD §46 announcement workflow). Asked only when
@@ -172,7 +173,7 @@ Answer these questions with sourced claims where the evidence exists — omit (d
 
 Return JSON:
 {
-  "entity": { "name","type" (one of: ${TYPE_LIST}), "description", "website", "country", "founded" (number or null), "categories" (array of: ${CATEGORY_LIST}; prefer "cloud" over "data_centers" for hyperscalers/GPU clouds, never use legacy construction/logistics/cooling/materials for new rows), "subcategories" (array of sub-area slugs for the chosen categories, e.g. compute -> ["gpus"], data_centers -> ["hyperscale"]; free-form allowed ONLY under "emerging_technologies"), "ticker" (or null), "products" (array of product names, if any), "markets_served" (one line or null), "leadership" (array of {name, role} sourced, or []), "financials" ({revenue, funding_rounds, investors} or null), plus ONLY for facility/data_center/energy_project/fab subjects: "site", "city", "coordinates", "capacity_mw" (number or null), "capacity_status" (announced|planned|operational or null), "construction_partners" (array), "power_suppliers" (array), "financing" ({amount, round, lenders}), plus for ANY subject "ai_revenue_exposure" (one line on how it benefits from AI infrastructure spending, or null), plus when evidenced: "switching_cost" (one line on what it costs customers to switch away), "lead_time_days" (number or null: typical fulfillment/lead time), "market_share_pct" (number or null: estimated share of its niche) },
+  "entity": { "name","type" (one of: ${TYPE_LIST}), "aliases" (legal-name variants, abbreviations, ticker symbols — e.g. ["Applied Optoelectronics Inc.", "AAOI"]), "description", "website", "country", "founded" (number or null), "categories" (array of: ${CATEGORY_LIST}; prefer "cloud" over "data_centers" for hyperscalers/GPU clouds, never use legacy construction/logistics/cooling/materials for new rows), "subcategories" (array of sub-area slugs for the chosen categories, e.g. compute -> ["gpus"], data_centers -> ["hyperscale"]; free-form allowed ONLY under "emerging_technologies"), "ticker" (or null), "products" (array of product names, if any), "markets_served" (one line or null), "leadership" (array of {name, role} sourced, or []), "financials" ({revenue, funding_rounds, investors} or null), plus ONLY for facility/data_center/energy_project/fab subjects: "site", "city", "coordinates", "capacity_mw" (number or null), "capacity_status" (announced|planned|operational or null), "construction_partners" (array), "power_suppliers" (array), "financing" ({amount, round, lenders}), plus for ANY subject "ai_revenue_exposure" (one line on how it benefits from AI infrastructure spending, or null), plus when evidenced: "switching_cost" (one line on what it costs customers to switch away), "lead_time_days" (number or null: typical fulfillment/lead time), "market_share_pct" (number or null: estimated share of its niche) },
   "relationships": [ { "predicate" (SUPPLIES|USES|DEPENDS_ON|COMPETES_WITH|PARTNERS_WITH|OWNS|OPERATES|DEVELOPS|MANUFACTURES|INVESTS_IN|ACQUIRED|FUNDED_BY|ENABLES|USED_BY|CONSUMES), "target_name", "target_type" (one of: ${TYPE_LIST}), "confidence" (0-1) } ],
   Use CONSUMES whenever a data center, fab, or facility consumes electricity, power, water, or cooling from an energy/utility provider (e.g. "Equinix CONSUMES Constellation Energy"). Prefer CONSUMES over DEPENDS_ON for consumption flows.
   "claims": [ { "statement", "predicate" (optional, one of the predicates above), "target_name" (optional — the object ENTITY; omit when the object is a literal value), "object_text" (optional — literal object value like "100MW" when there is no target entity), "confidence" (0-1), "source_url", "source_title", "source_date" (publication date if known, or null), "valid_from"/"valid_to" (optional ISO dates bounding when the claim holds) } ],
@@ -217,6 +218,24 @@ export interface ExtractionResult {
 // Standalone Extraction stage (PRD §12): converts a research packet into
 // slug-keyed entities/relationships/claims/sources plus structural metrics.
 // Audited as its own agent_runs row (extraction-agent / packet_extraction).
+// Identity fuel for duplicate detection (§23): legal-suffix variants,
+// ticker, domain host, and LLM-supplied abbreviations, deduplicated.
+export function deriveAliases(name: string, ticker?: string | null, website?: string): string[] {
+  const out: string[] = [];
+  const stripped = name
+    .replace(/\s+(Inc|Incorporated|Corp|Corporation|LLC|Ltd|Limited|Co|Company|GmbH|AG|S\.?A\.?|SAS|BV|Pte|KK|PLC)\.?$/i, "")
+    .trim();
+  if (stripped && stripped.toLowerCase() !== name.toLowerCase()) out.push(stripped);
+  if (ticker) out.push(ticker);
+  try {
+    const host = new URL(website ?? "").hostname.replace(/^www\./, "").toLowerCase();
+    if (host) out.push(host);
+  } catch {
+    // no website, no host alias
+  }
+  return [...new Set(out)].slice(0, 8);
+}
+
 export async function extractResearch(packet: ResearchPacket): Promise<ExtractionResult> {
   const runId = randomUUID();
   await db.insert(agentRuns).values({
@@ -257,6 +276,7 @@ export async function extractResearch(packet: ResearchPacket): Promise<Extractio
     const entities: any[] = [
       {
         name: e.name,
+        aliases: [...new Set([...(e.aliases ?? []), ...deriveAliases(e.name, e.ticker, e.website)])],
         type: isEntityType(e.type) ? e.type : undefined,
         description: e.description,
         website: e.website ?? "",

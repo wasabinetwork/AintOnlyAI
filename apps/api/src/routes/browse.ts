@@ -69,7 +69,7 @@ browseRouter.get("/search", async (c) => {
   const sortRaw = c.req.query("sort");
   const sort = sortRaw === "recent" || sortRaw === "connections" ? sortRaw : "relevance";
   const tokens = tokenize(q);
-  const filters: any[] = [];
+  const filters: any[] = [sql`${entities.status} <> 'deleted'`];
   // Tokenized AND: every token must hit name, description, or categories.
   // ("optical AI infrastructure" matches optics rows without the phrase.)
   for (const t of tokens) {
@@ -156,6 +156,33 @@ browseRouter.get("/search", async (c) => {
       .orderBy(sql`${claims.verified} DESC, ${claims.createdAt} DESC`)
       .limit(10);
     groups.recent_developments = claimRows.map(serializeClaim);
+    // Typed news events whose payload text matches all tokens (kind in the
+    // row; event-time ordered). Merged ahead of claims below by the UI.
+    const evConds: any[] = [];
+    for (const t of tokens) {
+      evConds.push(sql`${events.payload}::text ILIKE ${`%${t}%`}`);
+    }
+    try {
+      const evRows = await db
+        .select()
+        .from(events)
+        .where(and(...evConds))
+        .orderBy(desc(events.createdAt))
+        .limit(5);
+      groups.recent_developments = [
+        ...evRows.map((e) => ({
+          id: e.id,
+          kind: "news_event",
+          news_kind: e.type,
+          title: ((e.payload ?? {}) as any).title ?? ((e.payload ?? {}) as any).statement ?? e.type,
+          url: ((e.payload ?? {}) as any).url ?? null,
+          created_at: e.createdAt,
+        })),
+        ...(groups.recent_developments as unknown[]),
+      ].slice(0, 10);
+    } catch {
+      // events payload shape edge — claims group still stands
+    }
   }
   // Typo fallback ("did you mean"): trigram similarity over names when
   // nothing matched. "nvdia" → NVIDIA.
@@ -164,7 +191,7 @@ browseRouter.get("/search", async (c) => {
     try {
       const sug = (await db.execute(sql`
         SELECT name, slug, type FROM entities
-        WHERE name % ${q} AND jsonb_array_length(categories) > 0
+        WHERE name % ${q} AND jsonb_array_length(categories) > 0 AND status <> 'deleted'
         ORDER BY similarity(name, ${q}) DESC LIMIT 1
       `)) as any;
       const hit = (sug.rows ?? sug)[0];
@@ -288,6 +315,7 @@ browseRouter.get("/sources", async (c) => {
     .select()
     .from(sources)
     .where(type ? eq(sources.type, type) : undefined)
+    .orderBy(sql`${sources.publishedAt} DESC NULLS LAST, ${sources.retrievedAt} DESC`)
     .limit(srcLimit)
     .offset(srcOffset);
   return c.json({ count: rows.length, results: rows.map(serializeSource) });
@@ -370,6 +398,39 @@ browseRouter.post("/freshness/backfill", protect(), async (c) => {
   return c.json({ updated, remaining_hint: rows.length === limit ? "more remain, call again" : "done" });
 });
 
+// POST /api/v1/validity/backfill (admin-only) — conservative valid_from
+// repair (§24): claims with NULL validity whose cited sources carry
+// publication dates get valid_from = earliest cited published_at.
+// ?dry=1 previews without writing. NULL semantics documented: unknown,
+// never "since forever".
+browseRouter.post("/validity/backfill", protect(), async (c) => {
+  const dry = c.req.query("dry") === "1";
+  const limit = Math.min(Number(c.req.query("limit") ?? 500), 2000);
+  const rows = await db
+    .select({ id: claims.id, sourceIds: claims.sourceIds })
+    .from(claims)
+    .where(sql`${claims.validFrom} IS NULL`)
+    .limit(limit);
+  let updated = 0;
+  const sample: { claim_id: string; valid_from: string }[] = [];
+  for (const r of rows) {
+    const ids = (r.sourceIds ?? []) as string[];
+    if (!ids.length) continue;
+    const srcs = await db.select({ publishedAt: sources.publishedAt }).from(sources).where(inArray(sources.id, ids));
+    const dates = srcs
+      .map((s) => (s.publishedAt ? new Date(s.publishedAt).getTime() : NaN))
+      .filter((t) => !Number.isNaN(t));
+    if (!dates.length) continue;
+    const earliest = new Date(Math.min(...dates));
+    if (!dry) {
+      await db.update(claims).set({ validFrom: earliest }).where(eq(claims.id, r.id));
+    }
+    updated++;
+    if (sample.length < 10) sample.push({ claim_id: r.id, valid_from: earliest.toISOString() });
+  }
+  return c.json({ dry, updated, sample, remaining_hint: rows.length === limit ? "more remain, call again" : "done" });
+});
+
 // GET /api/v1/category-growth?window=30d — new entities per category inside
 // the window, fastest-growing first (PRD §38 homepage block).
 browseRouter.get("/category-growth", async (c) => {
@@ -429,14 +490,17 @@ browseRouter.get("/criticality", async (c) => {
   });
 });
 
-// GET /api/v1/browse/events?format=rss|json — public event feed (open
-// alternative to gated webhooks): recent graph/research events.
+// GET /api/v1/browse/events?format=rss|json&kind= — public event feed (open
+// alternative to gated webhooks): typed news (§25) + graph/research events.
+// ?kind= filters to one news kind (e.g. funding, capacity_expansion).
 browseRouter.get("/events", async (c) => {
   const format = c.req.query("format") ?? "rss";
   const limit = Math.min(Number(c.req.query("limit") ?? 50), 200);
+  const kind = c.req.query("kind");
   const rows = await db
     .select()
     .from(events)
+    .where(kind ? eq(events.type, kind) : undefined)
     .orderBy(desc(events.createdAt))
     .limit(limit);
   const items = rows.map((e) => ({
@@ -452,8 +516,14 @@ browseRouter.get("/events", async (c) => {
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;");
+  const newsTitle = (e: (typeof items)[number]) => {
+    const p = (e.payload ?? {}) as Record<string, unknown>;
+    if (typeof p.title === "string" && p.title) return p.title;
+    if (typeof p.statement === "string" && p.statement) return p.statement.slice(0, 140);
+    return null;
+  };
   const titleOf = (e: (typeof items)[number]) =>
-    e.entity_id ? `${e.type}: ${e.entity_id}` : e.type;
+    newsTitle(e) ?? (e.entity_id ? `${e.type}: ${e.entity_id}` : e.type);
   // Canonical per-type links: resolve entity types in one batched query
   // instead of hardcoding /company/ for every kind of entry.
   const ids = [...new Set(items.map((e) => e.entity_id).filter(Boolean))] as string[];
@@ -571,12 +641,42 @@ browseRouter.get("/queues", async (c) => {
   const confSample = await q(
     sql`SELECT id, agent_id, research_type FROM proposals WHERE status = 'pending' AND payload->'verification'->'contradicts' IS NOT NULL AND jsonb_array_length(payload->'verification'->'contradicts') > 0 ORDER BY created_at DESC LIMIT ${sample}`,
   );
+  // Duplicate-candidate queue (§23): exact-key collisions (ticker, shared
+  // alias element) plus trigram name similarity (guarded — needs pg_trgm).
+  // Each pair links straight into the prefilled merge action.
+  const dupePairs: { a_slug: string; a_name: string; b_slug: string; b_name: string; signals: string }[] = [];
+  try {
+    const tickDupes = await q<{ a_slug: string; a_name: string; b_slug: string; b_name: string }>(
+      sql`SELECT a.slug AS a_slug, a.name AS a_name, b.slug AS b_slug, b.name AS b_name
+        FROM entities a JOIN entities b ON a.id < b.id AND a.ticker <> '' AND a.ticker = b.ticker
+        WHERE a.status <> 'deleted' AND b.status <> 'deleted' LIMIT 10`,
+    );
+    for (const r of tickDupes) dupePairs.push({ ...r, signals: "ticker-exact" });
+  } catch {
+    // table/column edge — skip
+  }
+  try {
+    const trigDubes = await q<{ a_slug: string; a_name: string; b_slug: string; b_name: string }>(
+      sql`SELECT a.slug AS a_slug, a.name AS a_name, b.slug AS b_slug, b.name AS b_name
+        FROM entities a JOIN entities b ON a.id < b.id AND a.name % b.name
+        WHERE a.status <> 'deleted' AND b.status <> 'deleted'
+        ORDER BY similarity(a.name, b.name) DESC LIMIT 10`,
+    );
+    for (const r of trigDubes) {
+      if (!dupePairs.some((d) => d.a_slug === r.a_slug && d.b_slug === r.b_slug)) {
+        dupePairs.push({ ...r, signals: "name-trigram" });
+      }
+    }
+  } catch {
+    // pg_trgm missing — trigram candidates unavailable
+  }
   return c.json({
     stale: { count: Number(staleCount[0]?.count ?? 0), sample: staleSample },
     low_confidence: { count: Number(lowCount[0]?.count ?? 0), sample: lowSample },
     orphans: { count: Number(orphanCount[0]?.count ?? 0), sample: orphanSample },
     unverified_claims: { count: Number(unverCount[0]?.count ?? 0), sample: unverSample },
     conflicting_sources: { count: Number(confCount[0]?.count ?? 0), sample: confSample },
+    duplicates: { count: dupePairs.length, sample: dupePairs.slice(0, sample) },
   });
 });
 

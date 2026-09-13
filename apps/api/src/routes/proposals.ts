@@ -1,11 +1,11 @@
 import { Hono } from "hono";
-import { eq, and, desc, inArray } from "drizzle-orm";
+import { eq, and, desc, inArray, or, sql } from "drizzle-orm";
 import { randomUUID } from "crypto";
 import { db } from "../db";
 import { proposals, entities, relationships, claims, sources, agentRuns, changeEvents } from "../db/schema";
 import { emitEvent } from "../lib/events";
 import { protect, agentAuth } from "../lib/auth";
-import { resolveSourceType, publisherOf, reliabilityFor, normalizeUrl, contentHashFor } from "../lib/sources";
+import { resolveSourceType, publisherOf, reliabilityFor, normalizeUrl, contentHashFor, hostOf } from "../lib/sources";
 import { refreshAdjacency } from "../lib/adjacency";
 import { refreshCriticality } from "../lib/criticality";
 import { nextResearchDate } from "../lib/freshness";
@@ -17,6 +17,7 @@ import {
   canonicalPredicate,
   canonicalCategories,
   canonicalSubcategories,
+  isNewsEventType,
 } from "@aintonlyai/shared";
 
 
@@ -155,11 +156,34 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
       }),
       updatedAt: new Date(),
     };
-    const [existing] = await db
+    let [existing] = await db
       .select()
       .from(entities)
       .where(eq(entities.slug, slug))
       .limit(1);
+    // Exact-identity fallback (§23): slug miss → alias / ticker / domain-host
+    // keys before creating a new row, so "AAOI" lands on Applied
+    // Optoelectronics instead of forking.
+    if (!existing) {
+      const aliasKeys = [...new Set([...(e.aliases ?? []), e.name].filter(Boolean))].slice(0, 8);
+      const host = hostOf(e.website ?? "");
+      const keyConds = [
+        ...aliasKeys.map((k) => sql`${entities.aliases} @> to_jsonb(ARRAY[${k}])`),
+        ...(e.ticker ? [eq(entities.ticker, e.ticker)] : []),
+        ...(host ? [sql`lower(${entities.website}) LIKE ${`%${host}%`}`] : []),
+      ];
+      if (keyConds.length > 0) {
+        const [hit] = await db
+          .select()
+          .from(entities)
+          .where(or(...keyConds))
+          .limit(1);
+        if (hit) {
+          existing = hit;
+          await emitEvent("entity.updated", hit.id, { identity_matched: slug });
+        }
+      }
+    }
     if (existing) {
       idBySlug.set(slug, existing.id);
       if (isStubRow(existing) && (values.description || categories.length > 0)) {
@@ -185,6 +209,12 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
         const watched: [string, unknown, unknown][] = [
           ["website", existing.website, values.website],
           ["country", existing.country, values.country],
+          // Identity/audit fields (§24): ticker, status, founded, and name
+          // corrections are first-class transitions, rewindable via history.
+          ["ticker", existing.ticker, values.ticker],
+          ["status", existing.status, values.status],
+          ["founded", existing.founded, values.founded],
+          ["name", existing.name, values.name],
         ];
         const oldM = (existing.metrics ?? {}) as Record<string, unknown>;
         const newM = (values.metrics ?? {}) as Record<string, unknown>;
@@ -217,6 +247,19 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
           ) {
             const eventId = await recordChange(existing.id, slug, `metrics.${k}`, oldM[k], v, values.confidence);
             if (eventId) touchedEvents.push({ eventId, slug });
+            // Production recall (§25): capacity transitions become typed
+            // events — announced/planned → operational is a facility opening;
+            // a capacity_mw increase is a capacity expansion.
+            if (k === "capacity_status" && v === "operational" && oldM[k] !== "operational") {
+              await emitEvent("facility_opening", existing.id, { slug, from: oldM[k], to: v });
+            }
+            if (k === "capacity_mw" && Number(v) > Number(oldM[k] ?? 0)) {
+              await emitEvent("capacity_expansion", existing.id, {
+                slug,
+                from_mw: oldM[k],
+                to_mw: v,
+              });
+            }
           }
           mergedMetrics[k] = v;
         }
@@ -275,6 +318,28 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
           if (eventId) touchedEvents.push({ eventId, slug });
           nextSubcategories = values.subcategories;
         }
+        // Alias union (§23 identity fuel): newly evidenced aliases merge in,
+        // recorded as an event. Never removes curator aliases.
+        let nextAliases: string[] | undefined;
+        const freshAliases = [...new Set(((e.aliases ?? []) as unknown[]).filter(
+          (a): a is string => typeof a === "string" && a.length > 0,
+        ))];
+        const existingAliasList = ((existing.aliases ?? []) as unknown[]).filter(
+          (a): a is string => typeof a === "string",
+        );
+        const missingAliases = freshAliases.filter((a) => !existingAliasList.includes(a));
+        if (missingAliases.length > 0) {
+          nextAliases = [...existingAliasList, ...missingAliases];
+          const eventId = await recordChange(
+            existing.id,
+            slug,
+            "aliases",
+            existing.aliases,
+            nextAliases,
+            values.confidence,
+          );
+          if (eventId) touchedEvents.push({ eventId, slug });
+        }
         // Tags union (enrichment path): new tags merge into existing ones,
         // recorded as an event. Never removes curator tags.
         let nextTags: string[] | undefined;
@@ -303,6 +368,7 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
             ...(nextCategories ? { categories: nextCategories } : {}),
             ...(nextSubcategories ? { subcategories: nextSubcategories } : {}),
             ...(nextTags ? { tags: nextTags } : {}),
+            ...(nextAliases ? { aliases: nextAliases } : {}),
             lastResearchedAt: new Date(),
             nextResearchAt: nextResearchDate(
               values.aiAdjacencyScore ?? existing.aiAdjacencyScore ?? null,
@@ -536,6 +602,74 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
       for (const s of sourceIds) sourcesBySubjectSlug.get(subjSlug)!.add(s);
     }
     await emitEvent("claim.created", subjectId, { statement: c.statement });
+  }
+
+  // 4b. Classified news event (§25 dual storage): a type:event row carrying
+  // the kind + detail, a subject claim, and the typed event emission. Runs
+  // only here on the publish path — never at scan time.
+  const newsEvent = payload?.news_event;
+  if (newsEvent && isNewsEventType(newsEvent.kind)) {
+    const evBase = slugify(String(newsEvent.title ?? newsEvent.kind)).slice(0, 60) || "event";
+    const evSlug = `${evBase}-${randomUUID().slice(0, 6)}`;
+    const evSrcIds = newsEvent.url && sourceByUrl.get(newsEvent.url) ? [sourceByUrl.get(newsEvent.url)!] : [];
+    const [evRow] = await db
+      .insert(entities)
+      .values({
+        id: evSlug,
+        type: "event",
+        name: String(newsEvent.title ?? newsEvent.kind).slice(0, 200),
+        slug: evSlug,
+        aliases: [],
+        description: String(newsEvent.event ?? newsEvent.title ?? ""),
+        website: newsEvent.url ?? "",
+        country: newsEvent.location ?? "",
+        founded: null,
+        status: "active",
+        categories: [],
+        subcategories: [],
+        tags: [newsEvent.kind],
+        metrics: {
+          kind: newsEvent.kind,
+          company: newsEvent.company ?? null,
+          facility: newsEvent.facility ?? null,
+          capacity_mw: newsEvent.capacity_mw ?? null,
+          location: newsEvent.location ?? null,
+          amount: newsEvent.amount ?? null,
+          counterparty: newsEvent.counterparty ?? null,
+        },
+        confidence: "0.7",
+        lastResearchedAt: new Date(),
+        nextResearchAt: nextResearchDate(null, { type: "event", status: "active" }),
+        updatedAt: new Date(),
+      })
+      .onConflictDoNothing()
+      .returning({ id: entities.id });
+    if (evRow) {
+      await db.insert(claims).values({
+        id: `clm_${randomUUID()}`,
+        subjectEntityId: evRow.id,
+        predicate: "ENABLES",
+        objectEntityId: null,
+        objectText: (newsEvent.counterparty ?? newsEvent.company ?? null) as string | null,
+        statement: String(newsEvent.event ?? newsEvent.title ?? newsEvent.kind),
+        confidence: "0.7",
+        verified: false,
+        agentId: opts?.agentId ?? null,
+        sourceIds: evSrcIds,
+        validFrom: new Date(),
+        validTo: null,
+      });
+      await emitEvent(newsEvent.kind, evRow.id, {
+        title: newsEvent.title,
+        url: newsEvent.url,
+        company: newsEvent.company,
+        facility: newsEvent.facility,
+        capacity_mw: newsEvent.capacity_mw,
+        location: newsEvent.location,
+        amount: newsEvent.amount,
+        counterparty: newsEvent.counterparty,
+      });
+    }
   }
 
   // 5. relationship evidence: attach claim sources to rels between the same

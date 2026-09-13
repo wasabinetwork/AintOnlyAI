@@ -41,7 +41,9 @@ function parseList(c: any) {
 
 async function listEntities(c: any, forcedType?: string) {
   const { type, category, q, limit, offset, sort, hideStubs } = parseList(c);
-  const conditions = [];
+  // Tombstoned rows never appear in public lists (history/evidence still
+  // query them by id).
+  const conditions = [sql`${entities.status} <> 'deleted'`];
   const t = forcedType ?? type;
   if (t) conditions.push(eq(entities.type, t));
   if (hideStubs) conditions.push(sql`jsonb_array_length(${entities.categories}) > 0`);
@@ -91,7 +93,7 @@ entitiesRouter.get("/:id", async (c) => {
     .from(entities)
     .where(or(eq(entities.id, idOrSlug), eq(entities.slug, idOrSlug)))
     .limit(1);
-  if (!row) return c.json({ error: "not found" }, 404);
+  if (!row || row.status === "deleted") return c.json({ error: "not found" }, 404);
   const base = serializeEntity(row);
   // ?explain=1 — full score provenance (spec §19: never a black box).
   // The stored score is recomputed from live graph signals; the breakdown
@@ -148,6 +150,11 @@ entitiesRouter.get("/:id/history", async (c) => {
     description: row.description,
     website: row.website,
     country: row.country,
+    name: row.name,
+    ticker: row.ticker,
+    founded: row.founded,
+    status: row.status,
+    categories: row.categories,
     metrics: { ...((row.metrics ?? {}) as Record<string, unknown>) },
   };
   for (const e of newer) {
@@ -168,6 +175,11 @@ entitiesRouter.get("/:id/history", async (c) => {
       description: recon.description,
       website: recon.website,
       country: recon.country,
+      name: recon.name,
+      ticker: recon.ticker,
+      founded: recon.founded,
+      status: recon.status,
+      categories: recon.categories,
       metrics: recon.metrics,
     },
     gaps: [
@@ -195,11 +207,18 @@ entitiesRouter.get("/:id/claims", async (c) => {
           .where(sql`${sources.id} IN ${ids}`)
       : [];
   const byId = new Map(srcRows.map((s) => [s.id, serializeSource(s)]));
+  // Event-time ordering (§24): sources sorted by publication date (fallback
+  // retrieval), not ingest order.
+  const byTime = (a: any, b: any) =>
+    (b?.published_at ?? b?.retrieved_at ?? "").localeCompare(a?.published_at ?? a?.retrieved_at ?? "");
   return c.json({
     count: serialized.length,
     results: serialized.map((x) => ({
       ...x,
-      sources: (x.source_ids ?? []).map((sid: string) => byId.get(sid)).filter(Boolean),
+      sources: (x.source_ids ?? [])
+        .map((sid: string) => byId.get(sid))
+        .filter(Boolean)
+        .sort(byTime),
     })),
   });
 });
@@ -272,7 +291,7 @@ export async function graphHandler(c: any) {
     .where(sql`${entities.id} IN ${Array.from(ids)}`);
   const inCategory = (n: typeof allNodes[number]) =>
     !category || n.id === entityId || (n.categories ?? []).includes(category);
-  const nodes = allNodes.filter(inCategory);
+  const nodes = allNodes.filter((n) => (n.id === entityId || n.status !== "deleted") && inCategory(n));
   const kept = new Set(nodes.map((n) => n.id));
   kept.add(entityId);
   const keptEdges = category
@@ -409,6 +428,46 @@ entitiesRouter.get("/:id/evidence", async (c) => {
   });
 });
 
+// GET /api/v1/entities/:id/metrics/history?field=capacity_mw — the §24
+// time series: every recorded transition of one metric key (or, without
+// ?field=, all metrics.* transitions), oldest first. This is the
+// 20MW → 50MW → 140MW view; current value stays on the entity row.
+entitiesRouter.get("/:id/metrics/history", async (c) => {
+  const idOrSlug = c.req.param("id");
+  const field = c.req.query("field");
+  const [row] = await db
+    .select({ id: entities.id })
+    .from(entities)
+    .where(or(eq(entities.id, idOrSlug), eq(entities.slug, idOrSlug)))
+    .limit(1);
+  if (!row) return c.json({ error: "not found" }, 404);
+  const rows = await db
+    .select()
+    .from(changeEvents)
+    .where(
+      and(
+        eq(changeEvents.entityId, row.id),
+        field
+          ? or(eq(changeEvents.field, field), eq(changeEvents.field, `metrics.${field}`))
+          : sql`${changeEvents.field} LIKE 'metrics.%'`,
+      ),
+    )
+    .orderBy(changeEvents.createdAt);
+  return c.json({
+    entity_id: row.id,
+    field: field ?? "metrics.*",
+    count: rows.length,
+    series: rows.map((e) => ({
+      at: e.createdAt,
+      field: e.field,
+      old_value: e.oldValue,
+      new_value: e.newValue,
+      confidence: e.confidence != null ? Number(e.confidence) : null,
+      source_ids: e.sourceIds,
+    })),
+  });
+});
+
 export function buildTypeRouter(type: string) {
   const r = new Hono();
   r.get("/", (c) => listEntities(c, type));
@@ -417,8 +476,10 @@ export function buildTypeRouter(type: string) {
 
 // POST /api/v1/entities/:slug/merge (admin-only) — consolidate near-duplicates:
 // repoints the loser's relationships, claims, change-events, and events at the
-// winner, unions categories/aliases (plus loser name/slug as aliases), fills
-// empty winner fields from the loser, then deletes the loser. Returns counts.
+// winner (history is PRESERVED, never deleted), unions categories/aliases/tags/
+// subcategories, fills empty winner fields (incl. ticker + metrics union),
+// records the merge as a change-event, then deletes the loser row. The
+// winner Timeline shows absorbed transitions. Returns counts.
 entitiesRouter.post("/:id/merge", protect(), async (c) => {
   const loserSlug = c.req.param("id");
   if (!loserSlug) return c.json({ error: "missing id" }, 400);
@@ -467,23 +528,56 @@ entitiesRouter.post("/:id/merge", protect(), async (c) => {
       .returning({ id: claims.id });
     claimsMoved += moved.length;
   }
-  await db.delete(changeEvents).where(eq(changeEvents.entityId, loser.id));
-  await db.delete(events).where(eq(events.entityId, loser.id));
+  // History preservation: repoint (never delete) the loser's change-events
+  // and events at the winner, so the winner Timeline absorbs them.
+  const histMoved = await db
+    .update(changeEvents)
+    .set({ entityId: winner.id })
+    .where(eq(changeEvents.entityId, loser.id))
+    .returning({ id: changeEvents.id });
+  const evMoved = await db
+    .update(events)
+    .set({ entityId: winner.id })
+    .where(eq(events.entityId, loser.id))
+    .returning({ id: events.id });
 
   const union = (a: string[], b: string[]) => [...new Set([...a, ...b])];
   const wCats = winner.categories ?? [];
   const lCats = loser.categories ?? [];
+  const wM = ((winner.metrics ?? {}) as Record<string, unknown>);
+  const lM = ((loser.metrics ?? {}) as Record<string, unknown>);
+  const mergedMetrics = { ...wM };
+  for (const [k, v] of Object.entries(lM)) {
+    if (mergedMetrics[k] === undefined || mergedMetrics[k] === null || mergedMetrics[k] === "") {
+      mergedMetrics[k] = v;
+    }
+  }
   await db
     .update(entities)
     .set({
       categories: union(wCats, lCats),
+      subcategories: union(
+        ((winner as any).subcategories ?? []) as string[],
+        ((loser as any).subcategories ?? []) as string[],
+      ),
+      tags: union((winner.tags ?? []) as string[], (loser.tags ?? []) as string[]),
       aliases: union(winner.aliases ?? [], [...(loser.aliases ?? []), loser.name, loser.slug]),
       description: winner.description || loser.description,
       website: winner.website || loser.website,
       country: winner.country || loser.country,
+      ticker: winner.ticker || loser.ticker,
+      metrics: mergedMetrics,
       updatedAt: new Date(),
     })
     .where(eq(entities.id, winner.id));
+  await db.insert(changeEvents).values({
+    entityId: winner.id,
+    field: "merged_from",
+    oldValue: null,
+    newValue: { slug: loser.slug, name: loser.name } as any,
+    confidence: "1",
+  });
+  await emitEvent("entity.updated", winner.id, { merged_from: loser.slug });
   await db.delete(entities).where(eq(entities.id, loser.id));
   return c.json({
     loser: loser.slug,
@@ -491,6 +585,8 @@ entitiesRouter.post("/:id/merge", protect(), async (c) => {
     merged: true,
     relationships_repointed: rels,
     claims_repointed: claimsMoved,
+    history_repointed: histMoved.length,
+    events_repointed: evMoved.length,
   });
 });
 
@@ -546,54 +642,52 @@ entitiesRouter.post("/:id/retaxonomize", protect(), async (c) => {
   return c.json({ slug: row.slug, changed: true, categories, subcategories });
 });
 
-// DELETE /api/v1/entities/:slug (admin-only) — FK-safe junk removal:
-// relationships, claims, and change-events referencing the row go first,
-// then the entity itself. Returns what was removed. No soft-delete:
-// deletions are deliberate, confirm-guarded, curator-driven acts.
+// DELETE /api/v1/entities/:slug (admin-only) — TOMBSTONE, not destruction:
+// the row flips to status=deleted and drops out of all public reads, but the
+// row, its relationships, claims, change-events, and events are RETAINED and
+// stay queryable via history/evidence endpoints. A `status` change-event
+// records the tombstoning. Deletions stay deliberate, confirm-guarded,
+// curator-driven acts — they just stop destroying history.
 entitiesRouter.delete("/:id", protect(), async (c) => {
   const idOrSlug = c.req.param("id");
   if (!idOrSlug) return c.json({ error: "missing id" }, 400);
   const [row] = await db
-    .select({ id: entities.id, slug: entities.slug })
+    .select()
     .from(entities)
     .where(or(eq(entities.id, idOrSlug), eq(entities.slug, idOrSlug)))
     .limit(1);
   if (!row) return c.json({ error: "not found" }, 404);
-  const relDel = await db
-    .delete(relationships)
-    .where(or(eq(relationships.subjectId, row.id), eq(relationships.objectId, row.id)))
-    .returning({ id: relationships.id });
-  const clmDel = await db
-    .delete(claims)
-    .where(
-      or(eq(claims.subjectEntityId, row.id), eq(claims.objectEntityId, row.id)),
-    )
-    .returning({ id: claims.id });
-  await db.delete(changeEvents).where(eq(changeEvents.entityId, row.id));
-  await db.delete(events).where(eq(events.entityId, row.id));
-  await db.delete(entities).where(eq(entities.id, row.id));
-  await emitEvent("entity.deleted", null, {
-    slug: row.slug,
-    relationships_removed: relDel.length,
-    claims_removed: clmDel.length,
-  });
-  // The cascade is auditable: one aggregate event per removed rel/claim set
-  // (relationship.removed / claim.changed+removed), not silent row loss.
-  for (const r of relDel.slice(0, 100)) {
-    await emitEvent("relationship.removed", row.id, { relationship_id: r.id, reason: "entity.delete" });
-  }
-  if (clmDel.length > 0) {
-    await emitEvent("claim.changed", row.id, {
-      removed_claim_ids: clmDel.slice(0, 100).map((x) => x.id),
-      removed_count: clmDel.length,
-      reason: "entity.delete",
+  if (row.status === "deleted") return c.json({ id: row.slug, slug: row.slug, deleted: true });
+  const [relCount] = await db
+    .select({ n: sql`COUNT(*)::int` })
+    .from(relationships)
+    .where(or(eq(relationships.subjectId, row.id), eq(relationships.objectId, row.id)));
+  const [clmCount] = await db
+    .select({ n: sql`COUNT(*)::int` })
+    .from(claims)
+    .where(or(eq(claims.subjectEntityId, row.id), eq(claims.objectEntityId, row.id)));
+  await db
+    .insert(changeEvents)
+    .values({
+      entityId: row.id,
+      field: "status",
+      oldValue: row.status as any,
+      newValue: "deleted" as any,
+      confidence: "1",
     });
-  }
+  await db
+    .update(entities)
+    .set({ status: "deleted", updatedAt: new Date() })
+    .where(eq(entities.id, row.id));
+  await emitEvent("entity.deleted", row.id, {
+    slug: row.slug,
+    relationships_retained: Number((relCount as any)?.n ?? 0),
+    claims_retained: Number((clmCount as any)?.n ?? 0),
+  });
   return c.json({
     id: row.slug,
     slug: row.slug,
     deleted: true,
-    relationships_removed: relDel.length,
-    claims_removed: clmDel.length,
+    history_retained: true,
   });
 });

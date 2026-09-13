@@ -152,7 +152,19 @@
 
     <section class="section" style="padding-top:0;">
       <h2>Recent Developments</h2>
-      <p class="sub">Newly added and recently updated entities.</p>
+      <p class="sub">Dated news events first; recently updated entities below.</p>
+      {#if data.news.length}
+        <div class="entity-list" style="margin-bottom:14px;">
+          {#each data.news as n}
+            <div class="entity-row">
+              <div>
+                <div>{n.payload?.title ?? n.payload?.statement ?? n.type}</div>
+                <div class="meta">{n.type.replace(/_/g, " ")} · {String(n.created_at).slice(0, 10)}</div>
+              </div>
+            </div>
+          {/each}
+        </div>
+      {/if}
       <div class="entity-list">
         {#each data.recent as e}
           <a class="entity-row" href={entityUrl(e)}>

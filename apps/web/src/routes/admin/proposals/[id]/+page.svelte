@@ -43,6 +43,18 @@
   $: relationships = payload.relationships ?? [];
   $: claims = payload.claims ?? [];
   $: sources = payload.sources ?? [];
+  // Merge-first actions: parse "slugA ~ slugB" pairs out of the
+  // near_dupe_warning check detail into prefilled /admin merge links.
+  // Approving below without merging publishes the fork (reviewer judgment).
+  $: dupePairs = (() => {
+    const chk = (payload.verification?.checks ?? []).find((c: any) => c.name === "near_dupe_warning");
+    const out: [string, string][] = [];
+    const re = /(\S+) ~ (\S+)/g;
+    let m;
+    const detail = String(chk?.detail ?? "");
+    while ((m = re.exec(detail)) !== null) out.push([m[1], m[2]]);
+    return out.slice(0, 8);
+  })();
 
   function slugOf(e: any): string {
     return e.slug ?? (e.name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
@@ -194,6 +206,17 @@
             </div>
             {#each v.contradicts ?? [] as x}
               <div class="meta">claim #{x.i} ↔ claim #{x.j}: {x.reason}</div>
+            {/each}
+          {/if}
+          {#if dupePairs.length > 0}
+            <div class="rel" style="border-color:#e0a800;">
+              <span>⚠ {dupePairs.length} possible duplicate(s) — merge first, or approve below if distinct</span>
+            </div>
+            {#each dupePairs as [a, b]}
+              <div class="meta">
+                <code>{a}</code> ≈ <code>{b}</code>
+                <a style="color:var(--accent);" href={`/admin?merge_loser=${encodeURIComponent(a)}&merge_winner=${encodeURIComponent(b)}`}>merge →</a>
+              </div>
             {/each}
           {/if}
         </div>

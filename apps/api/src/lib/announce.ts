@@ -6,6 +6,7 @@ import { webSearch } from "./search";
 import { chatCompletion, defaultModel } from "./llm";
 import { runResearch } from "./agents";
 import { verifyProposal } from "./verify";
+import { type NewsEventType } from "@aintonlyai/shared";
 
 // Balanced-brace JSON salvage: finds the first complete {...} object that
 // parses, tolerating fences, leading/trailing prose, and concatenated
@@ -117,6 +118,13 @@ export async function scanReleases(limit = 5): Promise<AnnouncementResult> {
                 },
               ],
               sources: [{ url, title: `${repo.name} ${tag}`, type: "github" }],
+              news_event: {
+                kind: "product_launch",
+                title: `${repo.name} ${tag}`,
+                url,
+                company: null,
+                event: `${repo.name} released ${tag}`,
+              },
             },
             confidence: "0.85",
             reviewTier: "B",
@@ -144,20 +152,74 @@ export async function scanReleases(limit = 5): Promise<AnnouncementResult> {
   }
 }
 
-// Per-trigger news queries (spec §12 monitoring triggers). The weekly
-// schedule rotates through these; callers may pin one via `trigger`.
+// Per-trigger news queries (spec §12 monitoring triggers + §25 news kinds).
+// The weekly schedule rotates through these; callers may pin one via
+// `trigger`. `earnings` is a sanctioned extra (feeds funding-adjacent intel).
 export const TRIGGER_QUERIES: Record<string, string> = {
   facility: "new AI data center announcement campus MW capacity expansion",
+  facility_opening: "AI data center opens operational online campus launch",
+  capacity_expansion: "data center capacity expansion MW added hyperscaler",
   funding: "AI infrastructure startup funding round raised data center",
   acquisition: "AI infrastructure acquisition merger data center chip company",
+  ipo: "AI infrastructure IPO filing listing CoreWeave datacenter chip",
   partnership: "AI infrastructure partnership hyperscaler chipORenergy announcement",
   product_launch: "new AI chip accelerator launch data center hardware release",
   earnings: "data center REIT OR chipmaker earnings AI revenue results",
   leadership: "AI infrastructure company CEO appointed leadership change",
   publication: "major AI systems research publication breakthrough efficiency",
   regulatory: "AI data center regulation permit grid approval policy change",
+  patent: "AI chip patent granted USPTO semiconductor packaging",
+  production: "chip fab production increase shutdown line semiconductor",
 };
 export type TriggerKind = keyof typeof TRIGGER_QUERIES;
+
+// NER → news-kind classifier (§25): keyword scan over headline/snippet/NER
+// event text first, trigger default as fallback. Closed vocabulary:
+// NEWS_EVENT_TYPES.
+const KIND_KEYWORDS: [NewsEventType, RegExp][] = [
+  ["ipo", /ipo|public offering|listing|debut on nasdaq|files to go public/i],
+  ["acquisition", /acquir|merger|takeover|buyout|merge with/i],
+  ["funding", /raises|funding round|series [a-z]|investment|backed by|valuation/i],
+  ["partnership", /partner|joint venture|alliance|collaborat|signs .* deal/i],
+  ["facility_opening", /opens|now operational|goes live|comes online|ribbon/i],
+  ["capacity_expansion", /expansion|expands|adds .*mw|additional capacity|phase \d/i],
+  ["facility_announcement", /announces|plans|to build|breaks ground|new campus|new facility/i],
+  ["product_launch", /launch|unveil|introduces|releases|now available/i],
+  ["executive_appointment", /appoints|names .* ceo|new ceo|leadership|joins as/i],
+  ["regulatory_change", /permit|approv|ferc|regulation|clears|zoning/i],
+  ["patent", /patent/i],
+  ["research_publication", /paper|breakthrough|published|study finds|researchers/i],
+  ["production_change", /shutdown|halts|ramps|production|fab .*utilization/i],
+];
+const TRIGGER_DEFAULT_KIND: Record<string, NewsEventType> = {
+  facility: "facility_announcement",
+  facility_opening: "facility_opening",
+  capacity_expansion: "capacity_expansion",
+  funding: "funding",
+  acquisition: "acquisition",
+  ipo: "ipo",
+  partnership: "partnership",
+  product_launch: "product_launch",
+  earnings: "funding",
+  leadership: "executive_appointment",
+  publication: "research_publication",
+  regulatory: "regulatory_change",
+  patent: "patent",
+  production: "production_change",
+};
+
+export function classifyNewsEvent(
+  trigger: string,
+  title: string,
+  snippet: string,
+  nerEvent?: string,
+): NewsEventType {
+  const hay = `${title}\n${snippet}\n${nerEvent ?? ""}`;
+  for (const [kind, re] of KIND_KEYWORDS) {
+    if (re.test(hay)) return kind;
+  }
+  return TRIGGER_DEFAULT_KIND[trigger] ?? "facility_announcement";
+}
 
 export async function scanAnnouncements(
   limit = 3,
@@ -256,6 +318,20 @@ export async function scanAnnouncements(
             title: h.title,
             url: h.url,
             trigger: kind,
+            capacity_mw: ner.capacity_mw ?? null,
+            location: ner.location ?? null,
+            amount: ner.amount ?? null,
+            counterparty: ner.counterparty ?? null,
+            event: ner.event ?? null,
+          };
+          // Classified news event (§25): staged for materialize, which
+          // creates the type:event row + typed event emission on approve.
+          payload.news_event = {
+            kind: classifyNewsEvent(kind, h.title, h.content, ner.event),
+            title: h.title,
+            url: h.url,
+            company: ner.company ?? null,
+            facility: ner.facility ?? null,
             capacity_mw: ner.capacity_mw ?? null,
             location: ner.location ?? null,
             amount: ner.amount ?? null,
