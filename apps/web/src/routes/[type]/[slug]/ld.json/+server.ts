@@ -3,15 +3,16 @@ import { json, redirect } from "@sveltejs/kit";
 import { apiGet } from "$lib/api";
 import type { Entity } from "@aintonlyai/shared";
 
-// Schema.org mapping: stop claiming everything is an Organization.
+// Schema.org mapping: every value is a REAL schema.org type (no invented
+// "Technology"; labs are Organizations, not ResearchProjects).
 const SCHEMA_TYPE: Record<string, string> = {
   company: "Organization",
   organization: "Organization",
-  research_lab: "ResearchProject",
+  research_lab: "Organization",
   university: "CollegeOrUniversity",
   fund: "InvestmentFund",
   product: "Product",
-  technology: "Technology",
+  technology: "Product",
   semiconductor: "Product",
   hardware_component: "Product",
   dataset: "Dataset",
@@ -42,10 +43,21 @@ export const GET: RequestHandler = async ({ params, fetch }) => {
       name: e.name,
       description: e.description,
       url: e.website || undefined,
+      sameAs: e.website || undefined,
+      foundingDate: e.founded ? String(e.founded) : undefined,
       additionalType: e.type,
       areaServed: e.country || undefined,
-      keywords: e.categories.join(", "),
-      ...(e.ai_adjacency_score ? { interactionStatistic: e.ai_adjacency_score } : {}),
+      keywords: (e.categories ?? []).join(", "),
+      ...(e.ticker ? { tickerSymbol: e.ticker } : {}),
+      ...(e.ai_adjacency_score != null
+        ? {
+            additionalProperty: {
+              "@type": "PropertyValue",
+              name: "ai_adjacency_score",
+              value: e.ai_adjacency_score,
+            },
+          }
+        : {}),
     };
     return json(ld);
   } catch (e) {

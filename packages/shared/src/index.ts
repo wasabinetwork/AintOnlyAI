@@ -116,6 +116,7 @@ export type ClaimStance = (typeof CLAIM_STANCES)[number];
 export const EVENT_TYPES = [
   "entity.created",
   "entity.updated",
+  "entity.deleted",
   "claim.created",
   "claim.changed",
   "relationship.created",
@@ -123,8 +124,26 @@ export const EVENT_TYPES = [
   "source.added",
   "research.completed",
   "verification.completed",
+  "proposal.published",
+  "proposal.rejected",
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
+
+// Human descriptions for the public GET /webhooks/events catalogue.
+export const EVENT_DESCRIPTIONS: Record<string, string> = {
+  "entity.created": "A new entity row entered the graph (materialize or stub).",
+  "entity.updated": "Entity fields changed (enrichment, summary, retag).",
+  "entity.deleted": "An entity was admin-deleted (rels/claims cascaded with removal events).",
+  "claim.created": "A claim was materialized with its evidence.",
+  "claim.changed": "A claim was edited — or removed via entity-delete cascade.",
+  "relationship.created": "A relationship edge was materialized.",
+  "relationship.removed": "A relationship was removed (entity-delete cascade).",
+  "source.added": "A source row was created (materialize dedup).",
+  "research.completed": "An agent research run finished (proposal staged).",
+  "verification.completed": "Verification judged a proposal (verdict in payload).",
+  "proposal.published": "A proposal was approved into the graph.",
+  "proposal.rejected": "A proposal was rejected (auto-publishes reverted).",
+};
 
 export const PROPOSAL_STATUSES = ["pending", "approved", "rejected", "published"] as const;
 export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number];

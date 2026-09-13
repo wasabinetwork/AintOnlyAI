@@ -597,6 +597,7 @@ proposalsRouter.post("/:id/approve", protect(), async (c) => {
     .update(proposals)
     .set({ status: "published", reviewedAt: new Date() })
     .where(eq(proposals.id, id));
+  await emitEvent("proposal.published", null, { proposal_id: id, ...report });
   return c.json({ id, status: "published", materialize: report });
 });
 
@@ -662,6 +663,7 @@ proposalsRouter.post("/:id/approve-selected", protect(), async (c) => {
     .update(proposals)
     .set({ status: "published", reviewedAt: new Date() })
     .where(eq(proposals.id, id));
+  await emitEvent("proposal.published", null, { proposal_id: id, selected: true });
   return c.json({
     id,
     status: "published",
@@ -721,6 +723,7 @@ proposalsRouter.post("/:id/reject", protect(), async (c) => {
         : {}),
     })
     .where(and(eq(proposals.id, id)));
+  await emitEvent("proposal.rejected", null, { proposal_id: id, reverted_auto_publish: !!reverting });
   return c.json({ id, status: "rejected", reverted: reverting ? true : undefined });
 });
 

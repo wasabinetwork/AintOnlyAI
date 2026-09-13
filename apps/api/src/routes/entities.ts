@@ -12,12 +12,22 @@ import { PREDICATES, canonicalCategories, canonicalSubcategories } from "@ainton
 import { protect } from "../lib/auth";
 import { emitEvent } from "../lib/events";
 
+// List pagination contract: limit ≤ 200, offset ≤ 5000, NaN-safe.
+// Every list endpoint returns {count, results}.
+export function parsePagination(c: any, def = 50, max = 200): { limit: number; offset: number } {
+  const rawLimit = Number(c.req.query("limit") ?? def);
+  const rawOffset = Number(c.req.query("offset") ?? 0);
+  return {
+    limit: Math.min(Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : def, max),
+    offset: Math.min(Number.isFinite(rawOffset) && rawOffset >= 0 ? rawOffset : 0, 5000),
+  };
+}
+
 function parseList(c: any) {
   const type = c.req.query("type");
   const category = c.req.query("category");
   const q = c.req.query("q");
-  const limit = Math.min(Number(c.req.query("limit") ?? 50), 200);
-  const offset = Number(c.req.query("offset") ?? 0);
+  const { limit, offset } = parsePagination(c, 50, 200);
   const rawSort = c.req.query("sort");
   const sort =
     rawSort === "connections" ? "connections" : rawSort === "created" ? "created" : "recent";
@@ -214,8 +224,19 @@ entitiesRouter.get("/:id/claims", async (c) => {
 // `?category=` keeps only nodes in that category (root always kept) —
 // layer-constrained traversal, e.g. energy nodes upstream of a hyperscaler.
 export async function graphHandler(c: any) {
-  const entityId = c.req.param("entityId");
-  const depth = Math.min(Number(c.req.query("depth") ?? 3), 6);
+  // Accepts slug or id: resolve slugs to canonical ids first (seed rows and
+  // human-readable URLs use slugs; relationship FKs use ids).
+  const idOrSlug = c.req.param("entityId");
+  let entityId = idOrSlug;
+  const [root] = await db
+    .select({ id: entities.id })
+    .from(entities)
+    .where(or(eq(entities.id, idOrSlug), eq(entities.slug, idOrSlug)))
+    .limit(1);
+  if (!root) return c.json({ error: "not found" }, 404);
+  entityId = root.id;
+  const rawDepth = Number(c.req.query("depth") ?? 3);
+  const depth = Math.min(Number.isFinite(rawDepth) && rawDepth > 0 ? rawDepth : 3, 6);
   const category = c.req.query("category") ?? null;
   const dirRaw = c.req.query("dir");
   const dir = dirRaw === "incoming" ? "incoming" : dirRaw === "both" ? "both" : "outgoing";
@@ -441,6 +462,11 @@ entitiesRouter.delete("/:id", protect(), async (c) => {
   await db.delete(changeEvents).where(eq(changeEvents.entityId, row.id));
   await db.delete(events).where(eq(events.entityId, row.id));
   await db.delete(entities).where(eq(entities.id, row.id));
+  await emitEvent("entity.deleted", null, {
+    slug: row.slug,
+    relationships_removed: relDel.length,
+    claims_removed: clmDel.length,
+  });
   // The cascade is auditable: one aggregate event per removed rel/claim set
   // (relationship.removed / claim.changed+removed), not silent row loss.
   for (const r of relDel.slice(0, 100)) {

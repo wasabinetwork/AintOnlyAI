@@ -1,5 +1,18 @@
 # API reference
 
+## Conventions
+- Base: `https://api.aintonlyai.world/api/v1`. Auth: `x-api-key` or
+  `Authorization: Bearer` (agent keys `ak_…` with tiers
+  `read/research/propose/admin`, or the master `ADMIN_API_KEY`).
+- Lists return `{count, results}`; singles return the object; graph/queues/
+  metrics return documented shapes. Pagination: `limit` (≤200) + `offset`
+  (≤5000), NaN-safe.
+- Errors return `{error, detail?}` with status: `400` bad input (incl.
+  sourceless claims, empty webhook types), `401` missing/unknown key or
+  unconfigured admin gate, `403` wrong tier, `404` not found, `409` proposal
+  closed, `429` hourly budget exhausted, `500` agent failure, `501` R2
+  unconfigured.
+
 Base path: `/api/v1`.
 
 ## Authentication
@@ -23,22 +36,29 @@ Two credential kinds exist:
 ## Entities (public reads)
 | Method | Path | Notes |
 |--------|------|-------|
-| GET | `/entities` | Query: `type`, `category`, `q`, `sort` (`recent`/`connections`/`created`), `limit`, `offset`. |
+| GET | `/entities` | Query: `type`, `category`, `subcategory`, `q`, `verified=1`, `has_ticker=1`, `hide_stubs=1`, `sort` (`recent`/`connections`/`created`), `limit` (≤200), `offset` (≤5000). Lists enveloped `{count, results}`. |
 | GET | `/companies`, `/projects`, `/technologies`, `/research` | Entities filtered by type. |
-| GET | `/entities/:slug` | Single entity. |
+| GET | `/entities/:slug` | Single entity (`?explain=1` adds adjacency provenance). |
 | GET | `/entities/:slug/relationships` | Incoming + outgoing relationships. |
+| GET | `/entities/:slug/claims` | Claims with embedded sources. |
+| GET | `/entities/:slug/history?at=ISO` | Best-effort entity state as of T (rewound change-events + explicit gaps). |
+| POST | `/entities/:slug/retaxonomize` | **Admin.** `{categories[], subcategories[]?}` re-tag with change-events. |
 | POST | `/entities/:slug/merge` | **Admin.** Merge into `{into}` slug: repoints rels/claims/events, unions categories/aliases, deletes loser. |
-| DELETE | `/entities/:slug` | **Admin.** FK-safe delete (rels, claims, events go first). |
-| GET | `/graph/:entityId` | Relationship graph: `depth` (default 3, max 6), `dir` (`outgoing`/`incoming`/`both`), `predicate` filter, `category` node filter (root always kept). |
+| DELETE | `/entities/:slug` | **Admin.** FK-safe delete; emits `relationship.removed` / `claim.changed` (removed) for the cascade. |
+| GET | `/graph/:entityId` | Relationship graph: slug or id accepted, `depth` (default 3, max 6), `dir` (`outgoing`/`incoming`/`both`), `predicate` filter, `category` node filter (root always kept). |
 
 ## Browse / search
 | Method | Path | Notes |
 |--------|------|-------|
-| GET | `/browse/search?q=` | Keyword search across entity name/description/categories (entities only). |
+| GET | `/browse/search?q=` | Tokenized multi-word search (`sort=relevance|recent|connections`, filters `type/category/subcategory/verified/has_ticker/hide_stubs`). Grouped payload: `groups.entities{companies, technologies, labs, products, facilities, projects, other}`, `groups.relationships`, `groups.research`, `groups.recent_developments` — plus flat `results` for compat. Typo fallback suggests when zero hits. |
+| GET | `/browse/search/stats` | Query telemetry (count, avg latency — in-memory since boot). |
 | GET | `/browse/categories` | Categories with counts. |
-| GET | `/browse/relationships` | Relationship list (filter `predicate`, `entity`). |
+| GET | `/browse/category-growth?window=` | New entities per category (`7d/30d/90d`). |
+| GET | `/browse/layer-flows` | Relationship counts between categories. |
+| GET | `/browse/changelog` | CHANGELOG.md passthrough. |
+| GET | `/browse/relationships` | Relationship list (filter `subject`, `object`, `predicate`, `verified`; `limit`/`offset`). |
 | GET | `/browse/relationships/:id` | One relationship as a provenance-bearing record: endpoints + evidence + validity + agent. |
-| GET | `/browse/claims` | Claims (filter `entity`, `verified`). |
+| GET | `/browse/claims` | Claims (filter `subject`, `predicate`, `verified`; `limit`/`offset`). |
 | GET | `/browse/claims/:id` | One claim with its evidence chain (Claim → Evidence → Confidence). |
 | GET | `/browse/sources` | Sources (typed: `web`, `news_article`, `press_release`, `sec_filing`, `github`, `academic_paper`, `social_media`, `financial_filing`, `industry_report`, `procurement_announcement`, `job_posting`, `dev_community`, … — see `SOURCE_TYPES`). Publisher derived from host. |
 | GET | `/browse/sources/:id` | One source with everything citing it (claims + relationships). |
@@ -46,18 +66,18 @@ Two credential kinds exist:
 | GET | `/browse/criticality` | Heuristic bottleneck ranking (dependents×2 + customers + verified×3). |
 | GET | `/browse/events` | Public event feed (`?format=rss` default, or `json`). |
 
-## Ingestion
+## Ingestion (`propose` tier)
 | Method | Path | Notes |
 |--------|------|-------|
-| POST | `/ingestion/research` | Submit raw research → creates a **pending proposal**. |
+| POST | `/ingestion/research` | Submit raw research → creates a **pending proposal** (`202 {proposal_id, status, review_tier}`). Body: `{agent_id?, entity_hint?, research_type?, sources[]?, findings[]?, claims[]?, relationships[]?}` (all optional). Claims WITHOUT `source_urls`/`source_ids` are rejected with `400 {error: "sourceless claims rejected", count}`. |
 
-## Proposals (reads public; writes admin-only)
+## Proposals (reads need `research`-tier key; writes admin-only)
 | Method | Path | Notes |
 |--------|------|-------|
-| GET | `/proposals` | Query `status` (`pending`/`approved`/`published`/`rejected`). |
-| GET | `/proposals/:id` | Proposal + payload. |
-| POST | `/proposals/:id/approve` | **Admin.** Materialize full payload into the graph. |
-| POST | `/proposals/:id/approve-selected` | **Admin.** Materialize a selected subset (`{entities[], relationships[], claims[]}` indexes); unselected rows discarded (publish-once). |
+| GET | `/proposals` | Query `status` (`pending`/`published`/`rejected`). Anonymous → `401`. |
+| GET | `/proposals/:id` | Proposal + payload (key required). |
+| POST | `/proposals/:id/approve` | **Admin.** Materialize full payload into the graph. Returns the `materialize` report (`{entities, relationships, dropped[]}` — unknown predicates rejected with reasons, never coerced). |
+| POST | `/proposals/:id/approve-selected` | **Admin.** Materialize a selected subset (`{entities[], relationships[], claims[]}` indexes); unselected rows discarded (publish-once). Closure rule: rels/claims apply only if every endpoint is selected or in-DB. |
 | POST | `/proposals/:id/reject` | **Admin.** Reject (also reverts auto-published rows; graph data stays). Non-pending rows otherwise get `409`. |
 
 ## Agents (`research` tier; status public)
@@ -85,8 +105,21 @@ Two credential kinds exist:
 ## Media
 | Method | Path | Notes |
 |--------|------|-------|
-| POST | `/media` | **Admin.** Multipart upload to R2 (returns 501 if R2 unconfigured). |
-| GET | `/media/url` | Public read URL helper. |
+| POST | `/media/upload` | **Admin.** Multipart upload to R2 (returns 501 if R2 unconfigured). |
+| GET | `/media/url?key=` | Public read-URL helper. |
+
+## Webhooks (`propose` tier to subscribe; list is admin)
+| Method | Path | Notes |
+|--------|------|-------|
+| POST | `/webhooks/subscribe` | `{url, event_types[], secret?}` → `201 {id}`. `event_types` must be non-empty and valid (see catalogue); empty/unknown → `400` with the valid list. |
+| POST | `/webhooks/mine` | `{secret}` → your subscriptions (self-serve audit, no admin needed). |
+| GET | `/webhooks` | **Admin.** All subscriptions. |
+| GET | `/webhooks/events` | Public catalogue of the 9 event types with descriptions. |
+
+Subscribed events: `entity.created/updated/deleted`, `claim.created/changed`,
+`relationship.created/removed`, `source.added`, `research.completed`,
+`verification.completed`, `proposal.published/rejected`. Deliveries are signed
+with your secret (`X-Webhook-Signature`, sha256).
 
 ## Open dataset (PRD §5.6/§41, public reads)
 | Method | Path | Notes |

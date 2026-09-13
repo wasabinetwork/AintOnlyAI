@@ -67,6 +67,7 @@
       <a href="/api-docs">API docs</a>
       <a href={`${API_BASE}/api/v1/export?format=jsonl`} target="_blank" rel="noreferrer">Dataset export</a>
       <a href={`${API_BASE}/api/v1/browse/events?format=rss`} target="_blank" rel="noreferrer">Event feed</a>
+      <a href="/llms.txt" target="_blank" rel="noreferrer">llms.txt (agents)</a>
     </div>
     <div>
       <div class="footer-heading">Connect</div>

@@ -1,3 +1,4 @@
+import { createHmac } from "crypto";
 import { db } from "../db";
 import { events, webhookSubscriptions } from "../db/schema";
 import type { EventType } from "@aintonlyai/shared";
@@ -21,13 +22,22 @@ export async function emitEvent(
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function deliver(url: string, type: EventType, payload: Record<string, unknown>, secret: string) {
-  // 3 attempts with backoff; failures are logged, never thrown.
+  // 3 attempts with backoff; failures are logged, never thrown. Body is
+  // HMAC-signed with the subscriber secret (X-Webhook-Signature, sha256).
+  const body = JSON.stringify({ type, payload });
+  const signature = secret
+    ? createHmac("sha256", secret).update(body).digest("hex")
+    : "";
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const res = await fetch(url, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-aia-event": type },
-        body: JSON.stringify({ type, payload, secret }),
+        headers: {
+          "content-type": "application/json",
+          "x-aia-event": type,
+          "x-webhook-signature": signature,
+        },
+        body,
         signal: AbortSignal.timeout(15000),
       });
       if (res.ok) return;

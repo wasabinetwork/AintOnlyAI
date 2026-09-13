@@ -4,8 +4,17 @@ import { z } from "zod";
 import { db } from "../db";
 import { webhookSubscriptions } from "../db/schema";
 import { protect, agentAuth } from "../lib/auth";
+import { EVENT_TYPES, EVENT_DESCRIPTIONS } from "@aintonlyai/shared";
 
 export const webhooksRouter = new Hono();
+
+// Public event catalogue (also the validation source for subscriptions).
+webhooksRouter.get("/events", (c) => {
+  return c.json({
+    count: EVENT_TYPES.length,
+    events: EVENT_TYPES.map((t) => ({ type: t, description: EVENT_DESCRIPTIONS[t] ?? "" })),
+  });
+});
 
 const subscribeSchema = z.object({
   url: z.string().url(),
@@ -15,6 +24,20 @@ const subscribeSchema = z.object({
 
 webhooksRouter.post("/subscribe", agentAuth("propose"), zValidator("json", subscribeSchema), async (c) => {
   const body = c.req.valid("json");
+  // Empty subscriptions match nothing and deliver nothing — reject loudly
+  // with the valid list instead of a silent no-op.
+  const valid = (EVENT_TYPES as readonly string[]);
+  const unknown = body.event_types.filter((t) => !valid.includes(t));
+  if (body.event_types.length === 0 || unknown.length > 0) {
+    return c.json(
+      {
+        error: body.event_types.length === 0 ? "event_types must be non-empty" : "unknown event types",
+        unknown,
+        valid_event_types: [...valid],
+      },
+      400,
+    );
+  }
   const [row] = await db
     .insert(webhookSubscriptions)
     .values({ url: body.url, eventTypes: body.event_types, secret: body.secret })

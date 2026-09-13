@@ -66,7 +66,65 @@
     return pos;
   })();
   $: shortName = (s: string) => (s.length > 16 ? s.slice(0, 15) + "…" : s);
+  // Machine-readable head: canonical + alternates + embedded JSON-LD so
+  // crawlers and agents get the structured record without a second fetch.
+  const SCHEMA_TYPE: Record<string, string> = {
+    company: "Organization",
+    organization: "Organization",
+    research_lab: "Organization",
+    university: "CollegeOrUniversity",
+    fund: "InvestmentFund",
+    investment: "InvestmentFund",
+    product: "Product",
+    technology: "Product",
+    semiconductor: "Product",
+    hardware_component: "Product",
+    dataset: "Dataset",
+    paper: "ScholarlyArticle",
+    facility: "Place",
+    data_center: "Place",
+    energy_project: "Place",
+    project: "Project",
+    event: "Event",
+    person: "Person",
+    government_program: "GovernmentService",
+    standard: "DefinedTerm",
+    github_repository: "SoftwareSourceCode",
+  };
+  $: canon = `https://aintonlyai.world${entityUrl(entity)}`;
+  $: headLd = {
+    "@context": "https://schema.org",
+    "@type": SCHEMA_TYPE[entity.type] ?? "Thing",
+    identifier: entity.id,
+    name: entity.name,
+    description: entity.description,
+    url: entity.website || undefined,
+    sameAs: entity.website || undefined,
+    foundingDate: entity.founded ? String(entity.founded) : undefined,
+    areaServed: entity.country || undefined,
+    keywords: (entity.categories ?? []).join(", "),
+    ...(entity.ticker ? { tickerSymbol: entity.ticker } : {}),
+    ...(entity.ai_adjacency_score != null
+      ? {
+          additionalProperty: {
+            "@type": "PropertyValue",
+            name: "ai_adjacency_score",
+            value: entity.ai_adjacency_score,
+          },
+        }
+      : {}),
+  };
+  $: headDesc = (entity.description || `${entity.name} — AI infrastructure directory entry.`).slice(0, 160);
 </script>
+
+<svelte:head>
+  <title>{entity.name} — AintOnlyAI</title>
+  <meta name="description" content={headDesc} />
+  <link rel="canonical" href={canon} />
+  <link rel="alternate" type="application/json" href={`${canon}.json`} />
+  <link rel="alternate" type="application/ld+json" href={`${canon}/ld.json`} />
+  {@html `<script type="application/ld+json">${JSON.stringify(headLd).replace(/</g, "\\u003c")}</script>`}
+</svelte:head>
 
 <section class="entity-head">
   <div class="container">
@@ -278,6 +336,8 @@
     <h3>Machine-readable</h3>
     <p style="color:var(--muted); font-size:14px;">
           <a style="color:var(--accent);" href={`${entityUrl(entity)}.json`}>{entity.slug}.json</a>
+      ·
+          <a style="color:var(--accent);" href={`${entityUrl(entity)}.json?include=relationships,claims,sources,graph`}>full</a>
       ·
           <a style="color:var(--accent);" href={`${entityUrl(entity)}/ld.json`}>{entity.slug}/ld.json</a>
     </p>
