@@ -228,7 +228,7 @@ agentsRouter.post("/adjacency/reconcile", protect(), async (c) => {
   const rows = await db
     .select({ id: entities.id })
     .from(entities)
-    .orderBy(sql`updated_at ASC NULLS FIRST`)
+    .orderBy(sql`ai_adjacency_score ASC NULLS FIRST, updated_at ASC NULLS FIRST`)
     .limit(limit);
   const changed = await refreshAdjacency(
     rows.map((r) => r.id),

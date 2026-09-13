@@ -99,8 +99,10 @@ export async function computeAdjacency(entityId: string): Promise<AdjacencyBreak
     db.execute(
       sql`SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE verified = true)::int AS verified FROM claims WHERE subject_entity_id = ${entityId}`,
     ),
+    // Growth counts real record changes — never the score's own change
+    // events (else each reconcile would excite the next: a feedback loop).
     db.execute(
-      sql`SELECT COUNT(*)::int AS n FROM change_events WHERE entity_id = ${entityId} AND created_at > NOW() - INTERVAL '30 days'`,
+      sql`SELECT COUNT(*)::int AS n FROM change_events WHERE entity_id = ${entityId} AND field <> 'ai_adjacency_score' AND created_at > NOW() - INTERVAL '30 days'`,
     ),
   ]);
   const inDegree = Number((((inR as any).rows ?? inR)[0] as any)?.n ?? 0);
