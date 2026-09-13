@@ -1,7 +1,7 @@
-import { randomUUID } from "crypto";
 import { eq, or } from "drizzle-orm";
 import { db } from "../db";
-import { proposals, agentRuns, entities, relationships, claims } from "../db/schema";
+import { proposals, entities, relationships, claims } from "../db/schema";
+import { startRun, finishRun, failRun } from "./runs";
 import { chatJSON, defaultModel } from "./llm";
 import { webSearch, searchProvider, DEFAULT_EXCLUDED_DOMAINS } from "./search";
 import { classifySource, publisherOf } from "./sources";
@@ -90,6 +90,8 @@ export async function researchEntity(name: string): Promise<{
   packet: ResearchPacket;
   sources: { url: string; title: string; snippet: string }[];
   connectorCounts: Record<string, number>;
+  connectorDetails: Record<string, { count: number; ms: number; error?: string }>;
+  searchDiscovered: number;
 }> {
   const provider = searchProvider();
   // Flywheel: when the subject already exists, feed its verified knowledge
@@ -134,7 +136,11 @@ export async function researchEntity(name: string): Promise<{
   // Typed connectors (SEC, GitHub, arXiv, OpenAlex, patents, Stack Exchange,
   // gov): pre-typed evidence that flows through extraction with provenance
   // intact instead of collapsing to "web".
-  const { results: connResults, byConnector } = await fetchByType(name, 2);
+  const {
+    results: connResults,
+    byConnector,
+    details: connectorDetails,
+  } = await fetchByType(name, 2);
   const connContext =
     connResults.length > 0
       ? `\n\nTYPED SOURCES (cite these URLs; each carries its source type — use sec_filing facts for financials, github for code, academic_paper for research claims, patent for IP, dev_community for practitioner evidence):\n` +
@@ -195,6 +201,8 @@ Return JSON:
       ...connResults.map((r) => ({ url: r.url, title: r.title, snippet: r.content.slice(0, 300) })),
     ],
     connectorCounts: byConnector,
+    connectorDetails,
+    searchDiscovered: results.length + ownResults.length + connResults.length,
   };
 }
 
@@ -236,14 +244,13 @@ export function deriveAliases(name: string, ticker?: string | null, website?: st
   return [...new Set(out)].slice(0, 8);
 }
 
-export async function extractResearch(packet: ResearchPacket): Promise<ExtractionResult> {
-  const runId = randomUUID();
-  await db.insert(agentRuns).values({
-    id: runId,
-    agentId: "extraction-agent",
-    type: "packet_extraction",
-    status: "running",
-    metrics: {},
+export async function extractResearch(
+  packet: ResearchPacket,
+  parentRunId?: string,
+): Promise<ExtractionResult> {
+  const runId = await startRun("extraction-agent", "packet_extraction", {
+    task: `extract packet for ${packet.entity?.name ?? "unknown"}`,
+    parent_run_id: parentRunId,
   });
   try {
     const e = packet.entity;
@@ -370,36 +377,32 @@ export async function extractResearch(packet: ResearchPacket): Promise<Extractio
       byType,
       avgConfidence: confs.length ? confs.reduce((a, b) => a + b, 0) / confs.length : 0,
       facts,
+      proposed: {
+        entities: entities.length,
+        relationships: relationships.length,
+        claims: claims.length,
+        sources: srcList.length,
+      },
     };
-    await db
-      .update(agentRuns)
-      .set({ status: "finished", finishedAt: new Date(), metrics })
-      .where(eq(agentRuns.id, runId));
+    await finishRun(runId, metrics);
     return { entities, relationships, claims, sources: srcList, metrics, runId };
   } catch (err) {
-    await db
-      .update(agentRuns)
-      .set({ status: "failed", finishedAt: new Date(), metrics: { error: String(err) } })
-      .where(eq(agentRuns.id, runId));
+    await failRun(runId, { error: String(err), step_failed: "extract" });
     throw err;
   }
 }
 
 export async function runResearch(name: string): Promise<ResearchOutcome> {
-  const runId = randomUUID();
-  await db.insert(agentRuns).values({
-    id: runId,
-    agentId: "research-agent",
-    type: "company_deep_research",
-    status: "running",
-    metrics: { entity: name },
+  const runId = await startRun("research-agent", "company_deep_research", {
+    task: `deep research ${name}`,
+    role: "research",
+    entity: name,
   });
 
   try {
-    const { packet, connectorCounts } = await researchEntity(name);
+    const { packet, connectorCounts, connectorDetails, searchDiscovered } = await researchEntity(name);
     const entityName = packet.entity.name;
-    const { entities, relationships, claims, sources, metrics } =
-      await extractResearch(packet);
+    const { entities, relationships, claims, sources, metrics } = await extractResearch(packet, runId);
 
     const [row] = await db
       .insert(proposals)
@@ -418,14 +421,23 @@ export async function runResearch(name: string): Promise<ResearchOutcome> {
       console.error(`[verify] background verification failed for ${row.id}:`, e),
     );
 
-    await db
-      .update(agentRuns)
-      .set({ status: "finished", finishedAt: new Date(), metrics: { proposal_id: row.id, relationships: relationships.length, claims: claims.length, connectors: connectorCounts } })
-      .where(eq(agentRuns.id, runId));
+    await finishRun(runId, {
+      proposal_id: row.id,
+      search_discovered: searchDiscovered,
+      sources_accepted: sources.length,
+      proposed: {
+        entities: entities.length,
+        relationships: relationships.length,
+        claims: claims.length,
+        sources: sources.length,
+      },
+      connectors: connectorCounts,
+      connector_details: connectorDetails,
+    });
 
     return { proposalId: row.id, entityName, relationships: relationships.length, claims: claims.length, agentRunId: runId };
   } catch (err) {
-    await db.update(agentRuns).set({ status: "failed", finishedAt: new Date(), metrics: { error: String(err) } }).where(eq(agentRuns.id, runId));
+    await failRun(runId, { entity: name, error: String(err), step_failed: "research" });
     throw err;
   }
 }
@@ -444,13 +456,10 @@ export interface CandidateEntity {
 export async function runEnrich(
   slug: string,
 ): Promise<{ proposalId: string; entityName: string; runId: string }> {
-  const runId = randomUUID();
-  await db.insert(agentRuns).values({
-    id: runId,
-    agentId: "enrichment-agent",
-    type: "entity_enrichment",
-    status: "running",
-    metrics: { slug },
+  const runId = await startRun("enrichment-agent", "entity_enrichment", {
+    task: `enrich ${slug}`,
+    role: "research",
+    slug,
   });
   try {
     const [entity] = await db
@@ -501,7 +510,7 @@ Return JSON in research-packet shape:
         (packet.entity as any).metrics = { ...((packet.entity as any).metrics ?? {}), [k]: v };
       }
     }
-    const { entities: ents, relationships: rels, claims: clms, sources } = await extractResearch(packet);
+    const { entities: ents, relationships: rels, claims: clms, sources } = await extractResearch(packet, runId);
     // extractResearch maps packet.entity.metrics? No — facility fields only.
     // Merge enrichment metrics explicitly.
     const extraMetrics = (packet.entity as any).metrics ?? {};
@@ -521,16 +530,21 @@ Return JSON in research-packet shape:
     verifyProposal(row.id).catch((e) =>
       console.error(`[verify] background verification failed for ${row.id}:`, e),
     );
-    await db
-      .update(agentRuns)
-      .set({ status: "finished", finishedAt: new Date(), metrics: { proposal_id: row.id, entity: entity.slug } })
-      .where(eq(agentRuns.id, runId));
+    await finishRun(runId, {
+      proposal_id: row.id,
+      entity: entity.slug,
+      search_discovered: hits.length,
+      sources_accepted: sources.length,
+      proposed: {
+        entities: ents.length,
+        relationships: rels.length,
+        claims: clms.length,
+        sources: sources.length,
+      },
+    });
     return { proposalId: row.id, entityName: entity.name, runId };
   } catch (err) {
-    await db
-      .update(agentRuns)
-      .set({ status: "failed", finishedAt: new Date(), metrics: { slug, error: String(err) } })
-      .where(eq(agentRuns.id, runId));
+    await failRun(runId, { slug, error: String(err), step_failed: "enrich" });
     throw err;
   }
 }
@@ -538,13 +552,10 @@ Return JSON in research-packet shape:
 export async function runDiscovery(
   vertical: string,
 ): Promise<{ candidates: CandidateEntity[]; runId: string }> {
-  const runId = randomUUID();
-  await db.insert(agentRuns).values({
-    id: runId,
-    agentId: "discovery-agent",
-    type: "vertical_discovery",
-    status: "running",
-    metrics: { vertical },
+  const runId = await startRun("discovery-agent", "vertical_discovery", {
+    task: `discover ${vertical}`,
+    role: "discovery",
+    vertical,
   });
   try {
     // Grounded discovery: seed the LLM with live search + typed-connector
@@ -553,7 +564,7 @@ export async function runDiscovery(
       webSearch(`${vertical} AI infrastructure suppliers companies facilities`, 5, {
         excludeDomains: DEFAULT_EXCLUDED_DOMAINS,
       }).catch(() => []),
-      fetchByType(vertical, 1).catch(() => ({ results: [], byConnector: {} })),
+      fetchByType(vertical, 1).catch(() => ({ results: [], byConnector: {}, details: {} })),
     ]);
     const groundCtx =
       searchHits.length + conn.results.length > 0
@@ -607,20 +618,22 @@ Return JSON: { "candidates": [ { "name", "type" (one of: ${TYPE_LIST}), "reason"
     verifyProposal(propRow.id).catch((e) =>
       console.error(`[verify] background verification failed for ${propRow.id}:`, e),
     );
-    await db
-      .update(agentRuns)
-      .set({
-        status: "finished",
-        finishedAt: new Date(),
-        metrics: { vertical, count: candidates.length, proposal_id: propRow.id },
-      })
-      .where(eq(agentRuns.id, runId));
+    const inDb = candEntities.filter((c) => c.in_db).length;
+    const evidenced = candidates.filter((c) => (c.evidence_urls ?? []).length > 0).length;
+    await finishRun(runId, {
+      vertical,
+      count: candidates.length,
+      proposal_id: propRow.id,
+      search_discovered: searchHits.length + conn.results.length,
+      sources_accepted: candSources.length,
+      proposed: { entities: candEntities.length },
+      in_db: inDb,
+      new: candidates.length - inDb,
+      evidenced,
+    });
     return { candidates, runId };
   } catch (err) {
-    await db
-      .update(agentRuns)
-      .set({ status: "failed", finishedAt: new Date(), metrics: { vertical, error: String(err) } })
-      .where(eq(agentRuns.id, runId));
+    await failRun(runId, { vertical, error: String(err), step_failed: "discovery" });
     throw err;
   }
 }

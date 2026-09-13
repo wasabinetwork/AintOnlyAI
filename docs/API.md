@@ -99,6 +99,9 @@ Two credential kinds exist:
 | POST | `/agents/lowconf/scan` | `{ limit }` → re-research lowest-confidence rows. |
 | POST | `/agents/conflicts/recheck` | `{ limit }` → counter-evidence `conflict_watch` proposals for contradicted rows. |
 | POST | `/agents/monitored/recheck` | `{ limit }` → re-verify past-deadline Tier-B publishes; reports verdicts. |
+| POST | `/agents/jobs/enqueue` | `{type, payload?, idempotency?}` → durable job (`202`; overlapping ticks dedupe). Types: monitor, announcements_scan, releases_scan, lowconf_scan, enrich_backlog, summarize_backlog, conflicts_recheck, monitored_recheck, adjacency_reconcile, criticality_reconcile. |
+| GET | `/agents/jobs` | Job queue (`?status=`, failed rows are the DLQ). |
+| POST | `/agents/jobs/run-next` | `{types[]?}` → atomically claim + run the oldest queued job (retry/backoff server-side). |
 | GET | `/agents/triggers` | Monitoring trigger kinds. |
 | POST | `/agents/summarize` | `{ slug }` → summary staged as pending `entity_summary` proposal (`202`); approve writes `metrics`. |
 | POST | `/agents/summarize-backlog` | `{ limit }` → stage summaries for entities lacking them (nightly). |
@@ -108,10 +111,11 @@ Two credential kinds exist:
 | POST | `/proposals/:id/verify` | Re-run verification on demand, returns the verdict (no publish). |
 | GET | `/agents/status` | Reports search provider + LLM config (no auth). |
 
-## Agent runs (public read)
+## Agent runs (key required — metrics carry errors + staged URLs)
 | Method | Path | Notes |
 |--------|------|-------|
-| GET | `/agent-runs` | Recent agent runs, newest first (`limit` default 100, `offset`). |
+| GET | `/agent-runs` | Recent runs, newest first (`limit`, `offset`, `?status=`). Standard envelope: task, model, duration_ms, proposal links, discovered/accepted, proposed/rejected, confidence. |
+| GET | `/agent-runs/:id/trace` | Run → child runs → proposal → verification → materialize report → publish outcome, one join. |
 
 ## Media
 | Method | Path | Notes |
@@ -137,7 +141,7 @@ with your secret (`X-Webhook-Signature`, sha256).
 |--------|------|-------|
 | GET | `/export?format=jsonl` | Full dump (`jsonl` default, also `csv`/`json`). Nightly snapshot in R2 (`dumps/aintonlyai-YYYY-MM-DD.jsonl`). |
 | GET | `/export/dumps` | Public index of R2 dataset dumps (latest URL included). |
-| POST | `/export/dump` | **Admin.** Upload the current full dump to R2 now. |
+| POST | `/export/dump` | **Admin.** Upload graph + ops backups to R2 now (`graph.jsonl` + `ops.jsonl`; restore = replay graph, then ops). |
 
 ## Product metrics (PRD §39–40, public reads)
 | Method | Path | Notes |

@@ -956,8 +956,33 @@ export async function ensureSchemaColumns() {
   await guarded(sql`CREATE INDEX IF NOT EXISTS entities_name_trgm_idx ON entities USING GIN (name gin_trgm_ops)`);
   await guarded(sql`CREATE INDEX IF NOT EXISTS entities_desc_trgm_idx ON entities USING GIN (description gin_trgm_ops)`);
   await guarded(sql`CREATE INDEX IF NOT EXISTS entities_categories_gin_idx ON entities USING GIN (categories)`);
+  // Hot-path indexes (§31): history/series reads, source-evidence joins,
+  // research scheduling, dedup lookups, run feeds.
+  await guarded(sql`CREATE INDEX IF NOT EXISTS change_events_entity_created_idx ON change_events (entity_id, created_at DESC)`);
+  await guarded(sql`CREATE INDEX IF NOT EXISTS claims_source_ids_gin_idx ON claims USING GIN (source_ids)`);
+  await guarded(sql`CREATE INDEX IF NOT EXISTS relationships_source_ids_gin_idx ON relationships USING GIN (source_ids)`);
+  await guarded(sql`CREATE INDEX IF NOT EXISTS entities_next_research_idx ON entities (next_research_at ASC NULLS FIRST)`);
+  await guarded(sql`CREATE INDEX IF NOT EXISTS entities_confidence_idx ON entities (confidence)`);
+  await guarded(sql`CREATE INDEX IF NOT EXISTS sources_url_idx ON sources (url)`);
+  await guarded(sql`CREATE INDEX IF NOT EXISTS agent_runs_started_idx ON agent_runs (started_at DESC)`);
+  await guarded(sql`CREATE INDEX IF NOT EXISTS proposals_status_created_idx ON proposals (status, created_at DESC)`);
   await db.execute(sql`
     ALTER TABLE entities ADD COLUMN IF NOT EXISTS criticality_score INTEGER
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS agent_jobs (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      type TEXT NOT NULL,
+      payload JSONB NOT NULL DEFAULT '{}',
+      status TEXT NOT NULL DEFAULT 'queued',
+      attempts INTEGER NOT NULL DEFAULT 0,
+      run_id TEXT,
+      idempotency TEXT UNIQUE,
+      error TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      claimed_at TIMESTAMPTZ,
+      finished_at TIMESTAMPTZ
+    )
   `);
 }
 

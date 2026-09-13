@@ -31,6 +31,23 @@ docker exec -w /app $C pnpm --filter @aintonlyai/api exec \
 docker exec -w /app $C pnpm --filter @aintonlyai/api exec tsx src/seed/seed.ts
 ```
 
+### Migrations (baseline committed, guarded ensure as fallback)
+`apps/api/src/db/migrations/` holds the generated baseline
+(`0000_lush_cannonball.sql`, 12 tables). Fresh databases: `pnpm --filter
+@aintonlyai/api db:migrate`. Production keeps `push --force` plus the runtime
+`ensureSchemaColumns()` fallback (guarded `IF NOT EXISTS`), so deploys never
+block on migration state. New schema changes: `db:generate`, commit the new
+migration file, and mirror hot-path objects in `ensureSchemaColumns`.
+
+### Backup
+R2 holds two objects: `graph.jsonl` (entities/relationships/claims/sources —
+the open dataset) and `ops.jsonl` (proposals/agent_runs/agent_jobs/events/
+change_events/metric_snapshots/webhook_subscriptions — operations + history).
+Nightly `/export/dump` writes both. Restore = replay objects oldest-first
+(graph before ops). The 4-table `?format=` dump stays as the public dataset
+export. Coolify volume snapshots are the disaster-recovery backstop (not
+currently scheduled — see Coolify docs).
+
 ## 2. Web on Cloudflare Pages
 
 Project `aintonlyai-web` (output `.svelte-kit/cloudflare`). Deploy with the locally

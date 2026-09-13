@@ -236,6 +236,16 @@ secrets → Tier C) and `unusual_screen` (first-seen predicates, conf≥0.9 on
 ≤1 source → Tier C). Statuses: `pending → published` (approve) /
 `approved` (monitored) / `rejected`; `published` auto-rows revert via reject.
 
+## Observability + work queue (§§29–30)
+Every run uses the standard envelope (`lib/runs.ts`: task, model,
+duration_ms, proposal links, discovered/accepted, proposed/rejected,
+confidence, failed step). `GET /agent-runs/:id/trace` joins run → proposal →
+verification → materialize report → publish outcome; the console trace toggle
+renders it inline. Schedules post idempotent jobs (`/agents/jobs/enqueue`)
+and workers run them (`/agents/jobs/run-next`) with retry/backoff/DLQ —
+direct endpoints stay for one-offs. Connectors report per-source
+count/ms/error in run metrics. `GET /agent-runs` needs a `research`-tier key.
+
 ## Invariant (§13)
 Agents propose; evidence supports; validation decides; the database publishes.
 No agent-reachable path writes canonical tables directly: summaries, releases,

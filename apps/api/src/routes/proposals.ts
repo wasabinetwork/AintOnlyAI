@@ -33,6 +33,23 @@ const isStubRow = (row: { confidence: unknown; description: unknown; categories:
 
 export const proposalsRouter = new Hono();
 
+// Persist the materialize report onto the proposal (surgical jsonb_set, same
+// pattern as verify): rejected/dropped counts survive the HTTP response and
+// feed the trace view (§29).
+export async function attachMaterializeReport(
+  id: string,
+  report: { entities: number; relationships: number; dropped: unknown[] },
+): Promise<void> {
+  await db.execute(sql`
+    UPDATE proposals SET
+      payload = jsonb_set(payload, '{materialize_report}', (${JSON.stringify({
+        ...report,
+        at: new Date().toISOString(),
+      })}::jsonb))
+    WHERE id = (${id}::uuid)
+  `);
+}
+
 export function slugify(s: string): string {
   return s
     .toLowerCase()
@@ -754,6 +771,7 @@ proposalsRouter.post("/:id/approve-monitored", protect(), async (c) => {
     return c.json({ id, status: row.status, error: "proposal is closed" }, 409);
   }
   const report = await materialize(row.payload, { agentId: row.agentId });
+  await attachMaterializeReport(id, report);
   const until = new Date(Date.now() + days * 86400000).toISOString();
   await db
     .update(proposals)
@@ -776,6 +794,7 @@ proposalsRouter.post("/:id/approve", protect(), async (c) => {
     return c.json({ id, status: row.status, error: "proposal is closed" }, 409);
   }
   const report = await materialize(row.payload, { agentId: row.agentId });
+  await attachMaterializeReport(id, report);
   await db
     .update(proposals)
     .set({ status: "published", reviewedAt: new Date() })
@@ -842,6 +861,7 @@ proposalsRouter.post("/:id/approve-selected", protect(), async (c) => {
     },
     { agentId: row.agentId },
   );
+  await attachMaterializeReport(id, report);
   await db
     .update(proposals)
     .set({ status: "published", reviewedAt: new Date() })
@@ -925,7 +945,60 @@ proposalsRouter.post("/:id/reject", protect(), async (c) => {
 // ---- agent run log (read) ----
 export const agentRunsRouter = new Hono();
 
-agentRunsRouter.get("/", async (c) => {
+// Gated like proposal reads: run metrics carry error strings, staged
+// announcement URLs, and proposal IDs — not anonymous-safe.
+// GET /agent-runs/:id/trace (§29) — one joined view: run → child runs →
+// proposal → verification → materialize report → publish outcome.
+agentRunsRouter.get("/:id/trace", agentAuth("research"), async (c) => {
+  const id = c.req.param("id");
+  if (!id) return c.json({ error: "missing id" }, 400);
+  const [run] = await db.select().from(agentRuns).where(eq(agentRuns.id, id)).limit(1);
+  if (!run) return c.json({ error: "not found" }, 404);
+  const metrics = (run.metrics ?? {}) as any;
+  const proposalId: string | undefined = metrics.proposal_id ?? metrics.proposal_ids?.[0];
+  const children = await db
+    .select()
+    .from(agentRuns)
+    .where(sql`metrics->>'parent_run_id' = ${id}`)
+    .limit(20);
+  let proposal: any = null;
+  if (proposalId) {
+    const [p] = await db.select().from(proposals).where(eq(proposals.id, proposalId)).limit(1);
+    if (p) {
+      proposal = {
+        id: p.id,
+        status: p.status,
+        research_type: p.researchType,
+        confidence: p.confidence != null ? Number(p.confidence) : null,
+        verification: (p.payload as any)?.verification ?? null,
+        materialize_report: (p.payload as any)?.materialize_report ?? null,
+        monitored: (p.payload as any)?.monitored ?? null,
+        auto_publish: (p.payload as any)?.auto_publish ?? null,
+      };
+    }
+  }
+  return c.json({
+    run: {
+      id: run.id,
+      agent_id: run.agentId,
+      type: run.type,
+      status: run.status,
+      started_at: run.startedAt,
+      finished_at: run.finishedAt,
+      metrics: run.metrics,
+    },
+    child_runs: children.map((x) => ({
+      id: x.id,
+      agent_id: x.agentId,
+      type: x.type,
+      status: x.status,
+      metrics: x.metrics,
+    })),
+    proposal,
+  });
+});
+
+agentRunsRouter.get("/", agentAuth("research"), async (c) => {
   const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 100) || 100, 1), 200);
   const offset = Math.max(Number(c.req.query("offset") ?? 0) || 0, 0);
   const status = c.req.query("status");

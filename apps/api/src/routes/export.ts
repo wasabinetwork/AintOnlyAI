@@ -1,6 +1,18 @@
 import { Hono } from "hono";
 import { db } from "../db";
-import { entities, relationships, claims, sources } from "../db/schema";
+import {
+  entities,
+  relationships,
+  claims,
+  sources,
+  proposals,
+  agentRuns,
+  agentJobs,
+  events,
+  changeEvents,
+  metricSnapshots,
+  webhookSubscriptions,
+} from "../db/schema";
 import { protect } from "../lib/auth";
 import { ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { r2Enabled, r2, publicUrl, uploadBuffer } from "../lib/r2";
@@ -20,6 +32,33 @@ async function fullDump() {
     relationships: r.map(serializeRelationship),
     claims: cl.map(serializeClaim),
     sources: s.map(serializeSource),
+  };
+}
+
+// Operations backup (not the public dataset): proposals, runs, jobs, events,
+// history, snapshots, webhooks — everything needed to restore platform state
+// alongside graph.jsonl. Serialized raw (dates as ISO) for replay.
+async function opsDump() {
+  const [p, runs, jobs, ev, ch, snaps, hooks] = await Promise.all([
+    db.select().from(proposals),
+    db.select().from(agentRuns),
+    db.select().from(agentJobs),
+    db.select().from(events),
+    db.select().from(changeEvents),
+    db.select().from(metricSnapshots),
+    db.select().from(webhookSubscriptions),
+  ]);
+  const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : v);
+  const clean = (rows: any[]) =>
+    rows.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, iso(v)])));
+  return {
+    proposals: clean(p),
+    agent_runs: clean(runs),
+    agent_jobs: clean(jobs),
+    events: clean(ev),
+    change_events: clean(ch),
+    metric_snapshots: clean(snaps),
+    webhook_subscriptions: clean(hooks),
   };
 }
 
@@ -84,7 +123,11 @@ exportRouter.get("/dumps", async (c) => {
   });
 });
 
-// POST /api/v1/export/dump (protected) — nightly full-dump upload to R2.
+// POST /api/v1/export/dump (protected) — nightly backup upload to R2:
+// graph.jsonl (open dataset: entities/relationships/claims/sources) +
+// ops.jsonl (proposals/runs/jobs/events/history/snapshots/webhooks).
+// Restore = replay graph, then ops. The public ?format= dump stays
+// graph-only (dataset export, not backup).
 exportRouter.post("/dump", protect(), async (c) => {
   if (!r2Enabled || !r2) {
     return c.json({ ok: false, reason: "r2 unconfigured" }, 501);
@@ -98,18 +141,28 @@ exportRouter.post("/dump", protect(), async (c) => {
   push("relationships", dump.relationships);
   push("claims", dump.claims);
   push("sources", dump.sources);
+  const ops = await opsDump();
+  const opsLines: string[] = [];
+  for (const [table, rows] of Object.entries(ops)) {
+    for (const row of rows as any[]) opsLines.push(JSON.stringify({ _table: table, ...row }));
+  }
   const day = new Date().toISOString().slice(0, 10);
   const key = `dumps/aintonlyai-${day}.jsonl`;
+  const opsKey = `dumps/aintonlyai-ops-${day}.jsonl`;
   await uploadBuffer(key, Buffer.from(lines.join("\n")), "application/x-ndjson");
+  await uploadBuffer(opsKey, Buffer.from(opsLines.join("\n")), "application/x-ndjson");
   return c.json({
     ok: true,
     key,
     url: publicUrl(key),
+    ops_key: opsKey,
+    ops_url: publicUrl(opsKey),
     counts: {
       entities: dump.entities.length,
       relationships: dump.relationships.length,
       claims: dump.claims.length,
       sources: dump.sources.length,
+      ops_rows: opsLines.length,
     },
   });
 });

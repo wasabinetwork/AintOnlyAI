@@ -45,10 +45,16 @@ src/
     media.ts          # media upload
 ```
 
-**Schema (11 tables):** `entities`, `sources`, `claims`, `relationships`, `events`,
-`change_events`, `agent_runs`, `api_keys`, `proposals`, `webhook_subscriptions`,
+**Schema (12 tables):** `entities`, `sources`, `claims`, `relationships`, `events`,
+`change_events`, `agent_runs`, `agent_jobs`, `api_keys`, `proposals`, `webhook_subscriptions`,
 `metric_snapshots`.
 Entity `id` is the slug, so URLs stay clean (`/company/nvidia`).
+
+> Spec deviations, documented deliberately: there is no `users` table —
+> identity is tiered API keys (`api_keys`) plus Cloudflare Access emails for
+> humans. There is no `ingestion_jobs` table — ingestion submits proposals
+> (the holding area) and every attempt writes an `agent_runs` row
+> (`ingestion_submit`, failed on 400s), so jobs are proposals + runs.
 Relationships carry `agent_id` + evidence + validity and are addressable
 (`GET /browse/relationships/:id`); claims and sources likewise
 (`/browse/claims/:id`, `/browse/sources/:id` with citing items). Sources store

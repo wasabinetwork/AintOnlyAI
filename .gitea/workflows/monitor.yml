@@ -1,7 +1,9 @@
 name: Nightly monitor
 
-# Phase 3 self-improving loop: each night, ask the API to research the stalest
-# entities (bounded). Every result lands as a pending proposal for human review
+# Phase 3 self-improving loop via the durable job queue (§30): each step
+# enqueues a job (idempotent per night) then a worker runs the next queued
+# job. Retries/backoff/DLQ live server-side; overlapping ticks dedupe instead
+# of double-running. Every result lands as a pending proposal for human review
 # in /admin — the monitor never publishes anything itself.
 on:
   schedule:
@@ -11,30 +13,43 @@ jobs:
   monitor:
     runs-on: ubuntu-latest
     steps:
-      - name: Trigger monitor (nightly x10)
+      - name: Enqueue nightly jobs
         run: |
-          curl -f --max-time 2400 -X POST "https://api.aintonlyai.world/api/v1/agents/monitor" \
+          DAY=$(date +%F)
+          for SPEC in "monitor:{\"limit\":10}" "summarize_backlog:{\"limit\":5}" "enrich_backlog:{\"limit\":5}" "adjacency_reconcile:{\"limit\":100}" "criticality_reconcile:{\"limit\":100}"; do
+            TYPE="${SPEC%%:*}"
+            PAYLOAD="${SPEC#*:}"
+            curl -f --max-time 60 -X POST "https://api.aintonlyai.world/api/v1/agents/jobs/enqueue" \
+              -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
+              -H "content-type: application/json" \
+              -d "{\"type\":\"$TYPE\",\"payload\":$PAYLOAD,\"idempotency\":\"nightly-$DAY-$TYPE\"}"
+          done
+      - name: Run queued jobs (monitor x10)
+        run: |
+          curl -f --max-time 2400 -X POST "https://api.aintonlyai.world/api/v1/agents/jobs/run-next" \
             -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
             -H "content-type: application/json" \
-            -d '{"limit":10}'
-      - name: Summaries backlog (What-They-Do / Why-It-Matters → proposals)
+            -d '{"types":["monitor"]}'
+      - name: Run queued jobs (summaries + enrichment backlogs)
         run: |
-          curl -f --max-time 1800 -X POST "https://api.aintonlyai.world/api/v1/agents/summarize-backlog" \
+          curl -f --max-time 1800 -X POST "https://api.aintonlyai.world/api/v1/agents/jobs/run-next" \
             -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
             -H "content-type: application/json" \
-            -d '{"limit":5}'
-      - name: Enrichment backlog (tags/products/competitors → proposals)
-        run: |
-          curl -f --max-time 1800 -X POST "https://api.aintonlyai.world/api/v1/agents/enrich-backlog" \
+            -d '{"types":["summarize_backlog"]}'
+          curl -f --max-time 1800 -X POST "https://api.aintonlyai.world/api/v1/agents/jobs/run-next" \
             -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
             -H "content-type: application/json" \
-            -d '{"limit":5}'
-      - name: Adjacency reconcile (calculated scores)
+            -d '{"types":["enrich_backlog"]}'
+      - name: Run queued jobs (reconciles)
         run: |
-          curl -f --max-time 1200 -X POST "https://api.aintonlyai.world/api/v1/agents/adjacency/reconcile" \
+          curl -f --max-time 1200 -X POST "https://api.aintonlyai.world/api/v1/agents/jobs/run-next" \
             -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
             -H "content-type: application/json" \
-            -d '{"limit":100}'
+            -d '{"types":["adjacency_reconcile"]}'
+          curl -f --max-time 1200 -X POST "https://api.aintonlyai.world/api/v1/agents/jobs/run-next" \
+            -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
+            -H "content-type: application/json" \
+            -d '{"types":["criticality_reconcile"]}'
       - name: Snapshot metrics for trend history
         run: |
           curl -f --max-time 300 -X POST "https://api.aintonlyai.world/api/v1/browse/metrics/snapshot" \

@@ -1,13 +1,13 @@
-import { randomUUID } from "crypto";
 import { eq, sql } from "drizzle-orm";
 import { db } from "../db";
-import { proposals, entities, agentRuns } from "../db/schema";
+import { proposals, entities } from "../db/schema";
 import { chatJSON, defaultModel } from "./llm";
+import { startRun, finishRun, failRun } from "./runs";
 import { emitEvent } from "./events";
 import { canonicalPredicate, isEntityType } from "@aintonlyai/shared";
 import { scoreIdentity } from "./identity";
 import { extractUrls } from "./search";
-import { materialize } from "../routes/proposals";
+import { materialize, attachMaterializeReport } from "../routes/proposals";
 
 export interface VerifyCheck {
   name: string;
@@ -38,13 +38,10 @@ function slugify(s: string): string {
 // claims against its sources plus deterministic schema/duplicate checks.
 // Advisory only — it never publishes; the human gate in /admin decides.
 export async function verifyProposal(proposalId: string): Promise<VerificationResult> {
-  const runId = randomUUID();
-  await db.insert(agentRuns).values({
-    id: runId,
-    agentId: "verification-agent",
-    type: "proposal_verification",
-    status: "running",
-    metrics: { proposal_id: proposalId },
+  const runId = await startRun("verification-agent", "proposal_verification", {
+    task: `verify ${proposalId}`,
+    role: "verify",
+    proposal_id: proposalId,
   });
 
   try {
@@ -100,7 +97,20 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
     // (fine), but multi-signal near-duplicates (names, aliases, tickers,
     // domains, locations) fail the check — the reviewer should merge first,
     // not publish a fork. Shared scorer in lib/identity.
-    const existing = await db.select().from(entities);
+    // Bounded identity scan (§31 perf): only the columns the scorer reads,
+    // tombstones excluded. Full-row SELECT * here was O(n) bloat per proposal.
+    const existing = await db
+      .select({
+        slug: entities.slug,
+        name: entities.name,
+        aliases: entities.aliases,
+        ticker: entities.ticker,
+        website: entities.website,
+        country: entities.country,
+        type: entities.type,
+      })
+      .from(entities)
+      .where(sql`${entities.status} <> 'deleted'`);
     const existSlugs = new Set(existing.map((r) => r.slug));
     const existNames = new Set(existing.map((r) => r.name.toLowerCase()));
     const dupes = ents
@@ -472,14 +482,15 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
         confidence = (${String(conf)}::numeric)
       WHERE id = (${proposalId}::uuid)
     `);
-    await db
-      .update(agentRuns)
-      .set({
-        status: "finished",
-        finishedAt: new Date(),
-        metrics: { proposal_id: proposalId, verdict, tier },
-      })
-      .where(eq(agentRuns.id, runId));
+    await finishRun(runId, {
+      proposal_id: proposalId,
+      verdict,
+      tier,
+      confidence: conf,
+      claims_supported: supportedCount,
+      claims_unsupported: claims.length - supportedCount,
+      failed_checks: checks.filter((x) => !x.pass).map((x) => x.name),
+    });
     await emitEvent("verification.completed", null, { proposal_id: proposalId, verdict });
 
     // Narrow Tier-A auto-publish (PRD §46 step 15, scoped): verified +
@@ -507,14 +518,7 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
       runId,
     };
   } catch (err) {
-    await db
-      .update(agentRuns)
-      .set({
-        status: "failed",
-        finishedAt: new Date(),
-        metrics: { proposal_id: proposalId, error: String(err) },
-      })
-      .where(eq(agentRuns.id, runId));
+    await failRun(runId, { proposal_id: proposalId, error: String(err), step_failed: "verify" });
     throw err;
   }
 }
@@ -571,7 +575,8 @@ export async function tryAutoPublish(
     const known = new Set([...existing.map((r) => r.slug), ...selSlugs]);
     const ends = (o: any) => [o.subject_slug ?? o.subject_id, o.object_slug ?? o.object_id];
     if (![...rels, ...claims].every((r) => ends(r).every((s) => !s || known.has(s)))) return null;
-    await materialize(payload);
+    const tierAReport = await materialize(payload);
+    await attachMaterializeReport(proposalId, tierAReport);
     const receipt = {
       at: new Date().toISOString(),
       reason: "tier-A announcement auto-publish: verified + multi-source + closure-clean",
@@ -629,7 +634,8 @@ export async function tryAutoTierB(proposalId: string): Promise<{ at: string; re
     const known = new Set([...existing.map((r) => r.slug), ...selSlugs]);
     const ends = (o: any) => [o.subject_slug ?? o.subject_id, o.object_slug ?? o.object_id];
     if (![...rels, ...claims].every((r) => ends(r).every((s) => !s || known.has(s)))) return null;
-    await materialize(payload, { agentId: row.agentId });
+    const tierBReport = await materialize(payload, { agentId: row.agentId });
+    await attachMaterializeReport(proposalId, tierBReport);
     const until = new Date(Date.now() + 14 * 86400000).toISOString();
     const receipt = {
       at: new Date().toISOString(),

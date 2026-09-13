@@ -161,6 +161,23 @@ export const agentRuns = pgTable("agent_runs", {
   finishedAt: timestamp("finished_at", { withTimezone: true }),
 });
 
+// Durable work queue (§30): cron posts jobs, the worker path claims + runs
+// them with retry/backoff/DLQ. Survives crashes and overlapping ticks —
+// direct-call endpoints stay for compat and one-off runs.
+export const agentJobs = pgTable("agent_jobs", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  type: text("type").notNull(),
+  payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
+  status: text("status").notNull().default("queued"),
+  attempts: integer("attempts").notNull().default(0),
+  runId: text("run_id"),
+  idempotency: text("idempotency").unique(),
+  error: text("error"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  claimedAt: timestamp("claimed_at", { withTimezone: true }),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+});
+
 export const apiKeys = pgTable("api_keys", {
   id: uuid("id").defaultRandom().primaryKey(),
   name: text("name").notNull(),
@@ -197,3 +214,4 @@ export type RelationshipRow = typeof relationships.$inferSelect;
 export type EventRow = typeof events.$inferSelect;
 export type ProposalRow = typeof proposals.$inferSelect;
 export type MetricSnapshotRow = typeof metricSnapshots.$inferSelect;
+export type AgentJobRow = typeof agentJobs.$inferSelect;

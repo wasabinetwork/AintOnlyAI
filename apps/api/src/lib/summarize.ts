@@ -1,8 +1,8 @@
-import { randomUUID } from "crypto";
 import { eq, or } from "drizzle-orm";
 import { db } from "../db";
-import { entities, relationships, claims, proposals, agentRuns } from "../db/schema";
+import { entities, relationships, claims, proposals } from "../db/schema";
 import { chatJSON, defaultModel } from "./llm";
+import { startRun, finishRun, failRun } from "./runs";
 
 export interface EntitySummary {
   what_they_do: string;
@@ -15,13 +15,10 @@ export interface EntitySummary {
 // queueSummaryProposal to stage the result as a pending `entity_summary`
 // proposal; approving applies the metrics (see materialize step 0).
 export async function summarizeEntity(slug: string): Promise<EntitySummary & { runId: string }> {
-  const runId = randomUUID();
-  await db.insert(agentRuns).values({
-    id: runId,
-    agentId: "summarization-agent",
-    type: "entity_summary",
-    status: "running",
-    metrics: { slug },
+  const runId = await startRun("summarization-agent", "entity_summary", {
+    task: `summarize ${slug}`,
+    role: "research",
+    slug,
   });
   try {
     const [entity] = await db
@@ -74,16 +71,10 @@ export async function summarizeEntity(slug: string): Promise<EntitySummary & { r
         },
       ],
     });
-    await db
-      .update(agentRuns)
-      .set({ status: "finished", finishedAt: new Date(), metrics: { slug, entity: entity.id } })
-      .where(eq(agentRuns.id, runId));
+    await finishRun(runId, { slug, entity: entity.id });
     return { ...summary, runId };
   } catch (err) {
-    await db
-      .update(agentRuns)
-      .set({ status: "failed", finishedAt: new Date(), metrics: { slug, error: String(err) } })
-      .where(eq(agentRuns.id, runId));
+    await failRun(runId, { slug, error: String(err), step_failed: "summarize" });
     throw err;
   }
 }
@@ -114,5 +105,12 @@ export async function queueSummaryProposal(
       reviewTier: "B",
     })
     .returning({ id: proposals.id });
+  // Close the trace break: the composer run learns its proposal.
+  await finishRun(summary.runId, {
+    slug,
+    entity: entity.id,
+    proposal_id: row.id,
+    proposed: { summaries: Object.keys(metrics).length },
+  });
   return { proposalId: row.id, entityName: entity.name, runId: summary.runId };
 }

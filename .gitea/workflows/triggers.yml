@@ -1,9 +1,10 @@
 name: Hourly triggers
 
-# Lightweight event watch: every hour, poll GitHub releases on tracked repos.
-# Unseen tags land as pending `release_watch` proposals (verify runs in the
-# background); publishing stays human-gated. No broad research runs here —
-# those stay on the nightly/weekly schedules.
+# Lightweight event watch via the durable job queue (§30): enqueue the hourly
+# releases scan (idempotent per hour), then run it. Unseen tags land as
+# pending `release_watch` proposals (verify runs in the background);
+# publishing stays human-gated. No broad research runs here — those stay on
+# the nightly/weekly schedules.
 on:
   schedule:
     - cron: "0 * * * *"
@@ -12,9 +13,14 @@ jobs:
   triggers:
     runs-on: ubuntu-latest
     steps:
-      - name: GitHub releases scan (hourly x5)
+      - name: Enqueue + run releases scan (hourly x5)
         run: |
-          curl -f --max-time 1200 -X POST "https://api.aintonlyai.world/api/v1/agents/releases/scan" \
+          HOUR=$(date +%F-%H)
+          curl -f --max-time 60 -X POST "https://api.aintonlyai.world/api/v1/agents/jobs/enqueue" \
             -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
             -H "content-type: application/json" \
-            -d '{"limit":5}'
+            -d '{"type":"releases_scan","payload":{"limit":5},"idempotency":"hourly-'"$HOUR"'-releases"}'
+          curl -f --max-time 1200 -X POST "https://api.aintonlyai.world/api/v1/agents/jobs/run-next" \
+            -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
+            -H "content-type: application/json" \
+            -d '{"types":["releases_scan"]}'

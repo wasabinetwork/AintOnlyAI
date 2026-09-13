@@ -5,6 +5,12 @@
   export let form: ActionData;
   $: mergeLoser = $page.url.searchParams.get("merge_loser") ?? "";
   $: mergeWinner = $page.url.searchParams.get("merge_winner") ?? "";
+  let traceId: string | null = null;
+  // Inline trace: run → proposal (from the loaded list) → verification →
+  // materialize report. No extra fetch; the API trace endpoint
+  // (/agent-runs/:id/trace) serves the same join as JSON.
+  $: traceProposal = (pid: string | undefined) =>
+    pid ? data.all.find((p: any) => p.id === pid) : undefined;
   $: sourcesByType = (() => {
     const m: Record<string, number> = {};
     for (const s of data.sources ?? []) m[s.type ?? "unknown"] = (m[s.type ?? "unknown"] ?? 0) + 1;
@@ -246,8 +252,37 @@
           {#if r.metrics?.proposal_id}
             <a class="meta" style="color:var(--accent);" href={`/admin/proposals/${r.metrics.proposal_id}`}>proposal →</a>
           {/if}
-          <span style="margin-left:auto; color:var(--muted); font-size:12px;">{r.metrics ? JSON.stringify(r.metrics) : ""}</span>
+          {#if r.metrics?.search_discovered != null}
+            <span class="meta" title="sources discovered vs accepted">{r.metrics.search_discovered}→{r.metrics.sources_accepted ?? "?"} src</span>
+          {/if}
+          {#if r.metrics?.rejected?.count}
+            <span class="meta" title="rejected at materialize">{r.metrics.rejected.count} rejected</span>
+          {/if}
+          {#if r.metrics?.duration_ms != null}
+            <span class="meta">{Math.round(r.metrics.duration_ms / 1000)}s</span>
+          {/if}
+          <span style="margin-left:auto; color:var(--muted); font-size:12px;">
+            <button class="linklike" on:click={() => (traceId = traceId === r.id ? null : r.id)}>trace</button>
+          </span>
         </div>
+        {#if traceId === r.id}
+          {@const tp = traceProposal(r.metrics?.proposal_id)}
+          <div class="card" style="margin:0 0 8px 16px; border-color:var(--accent);">
+            <div class="meta">run {r.id.slice(0, 8)} · {r.agent_id} · {r.type} · {r.status}</div>
+            {#if tp}
+              <div style="margin-top:4px;">
+                → <a style="color:var(--accent);" href={`/admin/proposals/${tp.id}`}>proposal</a>
+                <span class="meta">
+                  · {tp.status} · verdict {tp.payload?.verification?.verdict ?? "?"} · conf {tp.confidence ?? "?"}
+                  {#if tp.payload?.materialize_report} · materialized {tp.payload.materialize_report.entities ?? 0}e/{tp.payload.materialize_report.relationships ?? 0}r · dropped {(tp.payload.materialize_report.dropped ?? []).length}{/if}
+                  {#if tp.payload?.auto_publish} · auto ({tp.status}){/if}
+                </span>
+              </div>
+            {:else}
+              <div class="meta" style="margin-top:4px;">no linked proposal (batch/maintenance run)</div>
+            {/if}
+          </div>
+        {/if}
       {:else}
         <p style="color:var(--muted);">No agent runs yet.</p>
       {/each}
@@ -299,6 +334,14 @@
 </section>
 
 <style>
+  .linklike {
+    background: none;
+    border: none;
+    color: var(--accent);
+    cursor: pointer;
+    font-size: 12px;
+    padding: 0;
+  }
   .btn {
     border: 1px solid var(--border);
     background: var(--surface-2);

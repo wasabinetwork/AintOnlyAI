@@ -1,18 +1,20 @@
-import { randomUUID } from "crypto";
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
-import { eq, sql } from "drizzle-orm";
-import { db } from "../db";
-import { entities, agentRuns, proposals } from "../db/schema";
-import { webSearch } from "../lib/search";
-import { verifyProposal } from "../lib/verify";
 import { agentAuth, protect } from "../lib/auth";
 import { runResearch, runDiscovery, runEnrich, extractResearch } from "../lib/agents";
-import { scanAnnouncements, scanReleases, TRIGGER_QUERIES } from "../lib/announce";
-import { refreshAdjacency } from "../lib/adjacency";
-import { refreshCriticality } from "../lib/criticality";
 import { queueSummaryProposal } from "../lib/summarize";
+import { scanAnnouncements, scanReleases, TRIGGER_QUERIES } from "../lib/announce";
+import {
+  monitorBatch,
+  lowconfBatch,
+  enrichBacklogBatch,
+  summarizeBacklogBatch,
+  conflictsRecheckBatch,
+  monitoredRecheckBatch,
+  reconcileBatch,
+} from "../lib/batches";
+import { enqueueJob, claimJob, completeJob, failJob, dispatchJob } from "../lib/jobs";
 import { searchProvider } from "../lib/search";
 
 export const agentsRouter = new Hono();
@@ -53,49 +55,10 @@ agentsRouter.post("/discover", agentAuth("research"), zValidator("json", discove
 agentsRouter.post("/monitor", agentAuth("research"), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const limit = Math.min(Math.max(Number(body.limit ?? 4) || 4, 1), 10);
-  // Coverage-gap ordering with overdue-kind priority: overdue critical
-  // infrastructure first (daily cadence matters), then uncategorized stubs,
-  // orphans, unverified-claim holders, then stalest next_research_at.
-  const cands = await db
-    .select({ id: entities.id, slug: entities.slug, name: entities.name })
-    .from(entities)
-    .orderBy(
-      sql`CASE
-        WHEN next_research_at < NOW() AND type IN ('data_center', 'facility', 'energy_project') THEN 0
-        WHEN categories = '[]'::jsonb THEN 1
-        WHEN NOT EXISTS (SELECT 1 FROM relationships r WHERE r.subject_id = entities.id OR r.object_id = entities.id) THEN 2
-        WHEN EXISTS (SELECT 1 FROM claims c WHERE c.subject_entity_id = entities.id AND c.verified = false) THEN 3
-        ELSE 4
-      END`,
-      sql`next_research_at ASC NULLS FIRST`,
-    )
-    .limit(limit);
-  const proposals: { entity: string; proposalId: string }[] = [];
-  const failures: { entity: string; error: string }[] = [];
-  for (const cand of cands) {
-    try {
-      const outcome = await runResearch(cand.name);
-      proposals.push({ entity: cand.name, proposalId: outcome.proposalId });
-    } catch (err) {
-      failures.push({ entity: cand.name, error: String(err).slice(0, 200) });
-    }
-  }
-  // Batch failures persist as a run row (failed-ingestion visibility) —
-  // response-only JSON evaporates on the next schedule.
-  await db.insert(agentRuns).values({
-    id: randomUUID(),
-    agentId: "monitor-batch",
-    type: "monitor_batch",
-    status: failures.length && !proposals.length ? "failed" : "finished",
-    metrics: {
-      limit,
-      count: proposals.length,
-      failures: failures.length,
-      failure_items: failures.slice(0, 10),
-      proposal_ids: proposals.map((p) => p.proposalId),
-    },
-  });
-  return c.json({ count: proposals.length, limit, proposals, failures }, 200);
+  // Coverage-gap ordering with overdue-kind priority lives in
+  // lib/batches.monitorBatch — one implementation for HTTP + queue worker.
+  const { count, failures, ...rest } = await monitorBatch(limit);
+  return c.json({ count, limit, failures, ...rest }, 200);
 });
 
 // Announcement scan (PRD §46 step 1): fresh infra announcements → pending
@@ -157,37 +120,8 @@ agentsRouter.post(
 agentsRouter.post("/enrich-backlog", agentAuth("research"), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const limit = Math.min(Math.max(Number(body.limit ?? 5) || 5, 1), 10);
-  const rows = await db
-    .select({ slug: entities.slug })
-    .from(entities)
-    .where(
-      sql`description <> '' AND (tags IS NULL OR tags = '[]'::jsonb)`,
-    )
-    .orderBy(sql`next_research_at ASC NULLS FIRST`)
-    .limit(limit);
-  const enriched: { slug: string; proposalId?: string }[] = [];
-  const failures: { slug: string; error: string }[] = [];
-  for (const r of rows) {
-    try {
-      const q = await runEnrich(r.slug);
-      enriched.push({ slug: r.slug, proposalId: q.proposalId });
-    } catch (err) {
-      failures.push({ slug: r.slug, error: String(err).slice(0, 200) });
-    }
-  }
-  await db.insert(agentRuns).values({
-    id: randomUUID(),
-    agentId: "enrich-backlog",
-    type: "enrich_backlog",
-    status: failures.length && !enriched.length ? "failed" : "finished",
-    metrics: {
-      limit,
-      count: enriched.length,
-      failures: failures.length,
-      failure_items: failures.slice(0, 10),
-    },
-  });
-  return c.json({ count: enriched.length, enriched, failures }, 200);
+  const { count, failures, ...rest } = await enrichBacklogBatch(limit);
+  return c.json({ count, failures, ...rest }, 200);
 });
 
 // Low-confidence re-research (§26 consumer): the weakest researched rows
@@ -195,36 +129,8 @@ agentsRouter.post("/enrich-backlog", agentAuth("research"), async (c) => {
 agentsRouter.post("/lowconf/scan", agentAuth("research"), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const limit = Math.min(Math.max(Number(body.limit ?? 5) || 5, 1), 10);
-  const rows = await db
-    .select({ slug: entities.slug, name: entities.name })
-    .from(entities)
-    .where(sql`description <> '' AND confidence < 0.6 AND status <> 'deleted'`)
-    .orderBy(sql`confidence ASC, next_research_at ASC NULLS FIRST`)
-    .limit(limit);
-  const proposals: { entity: string; proposalId: string }[] = [];
-  const failures: { entity: string; error: string }[] = [];
-  for (const r of rows) {
-    try {
-      const outcome = await runResearch(r.name);
-      proposals.push({ entity: r.name, proposalId: outcome.proposalId });
-    } catch (err) {
-      failures.push({ entity: r.name, error: String(err).slice(0, 200) });
-    }
-  }
-  await db.insert(agentRuns).values({
-    id: randomUUID(),
-    agentId: "lowconf-batch",
-    type: "lowconf_batch",
-    status: failures.length && !proposals.length ? "failed" : "finished",
-    metrics: {
-      limit,
-      count: proposals.length,
-      failures: failures.length,
-      failure_items: failures.slice(0, 10),
-      proposal_ids: proposals.map((p) => p.proposalId),
-    },
-  });
-  return c.json({ count: proposals.length, proposals, failures }, 200);
+  const { count, failures, ...rest } = await lowconfBatch(limit);
+  return c.json({ count, failures, ...rest }, 200);
 });
 
 // Conflict counter-evidence (§26 consumer): for pending contradicted
@@ -233,62 +139,8 @@ agentsRouter.post("/lowconf/scan", agentAuth("research"), async (c) => {
 agentsRouter.post("/conflicts/recheck", agentAuth("research"), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const limit = Math.min(Math.max(Number(body.limit ?? 3) || 3, 1), 5);
-  const rows = await db
-    .select({ id: proposals.id, payload: proposals.payload })
-    .from(proposals)
-    .where(eq(proposals.status, "pending"))
-    .limit(50);
-  const staged: { proposalId: string; origin: string }[] = [];
-  const failures: { origin: string; error: string }[] = [];
-  let done = 0;
-  for (const r of rows) {
-    if (done >= limit) break;
-    const pl = (r.payload ?? {}) as any;
-    const contra: { i: number; reason: string }[] = pl.verification?.contradicts ?? [];
-    if (!contra.length) continue;
-    try {
-      const idx = contra[0].i;
-      const stmt = pl.claims?.[idx]?.statement ?? "";
-      if (!stmt) continue;
-      const hits = await webSearch(stmt.slice(0, 200), 5);
-      if (!hits.length) continue;
-      const [row] = await db
-        .insert(proposals)
-        .values({
-          agentId: "conflict-agent",
-          researchType: "conflict_watch",
-          payload: {
-            origin_proposal_id: r.id,
-            disputed_claim_index: idx,
-            disputed_statement: stmt,
-            entities: [],
-            relationships: [],
-            claims: hits.slice(0, 3).map((h) => ({
-              statement: `${h.title}: ${(h.content ?? "").slice(0, 300)}`,
-              source_urls: [h.url],
-              confidence: 0.6,
-            })),
-            sources: hits.slice(0, 5).map((h) => ({ url: h.url, title: h.title, type: "web" })),
-          },
-          confidence: "0.6",
-          reviewTier: "B",
-        })
-        .returning({ id: proposals.id });
-      verifyProposal(row.id).catch(() => {});
-      staged.push({ proposalId: row.id, origin: r.id });
-      done++;
-    } catch (err) {
-      failures.push({ origin: r.id, error: String(err).slice(0, 200) });
-    }
-  }
-  await db.insert(agentRuns).values({
-    id: randomUUID(),
-    agentId: "conflict-batch",
-    type: "conflict_batch",
-    status: "finished",
-    metrics: { count: staged.length, failures: failures.length, failure_items: failures.slice(0, 10) },
-  });
-  return c.json({ count: staged.length, staged, failures }, 200);
+  const { count, failures, ...rest } = await conflictsRecheckBatch(limit);
+  return c.json({ count, failures, ...rest }, 200);
 });
 
 // Monitored-publish recheck (§27 Tier B): re-verify approved rows past
@@ -297,39 +149,8 @@ agentsRouter.post("/conflicts/recheck", agentAuth("research"), async (c) => {
 agentsRouter.post("/monitored/recheck", agentAuth("research"), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const limit = Math.min(Math.max(Number(body.limit ?? 10) || 10, 1), 20);
-  const rows = await db.select().from(proposals).where(eq(proposals.status, "approved")).limit(50);
-  const now = Date.now();
-  const due = rows.filter((r) => {
-    const until = ((r.payload ?? {}) as any)?.monitored?.until;
-    return until && new Date(until).getTime() < now;
-  }).slice(0, limit);
-  const checked: { proposal_id: string; verdict: string; confidence: number | null }[] = [];
-  const failures: { proposal_id: string; error: string }[] = [];
-  for (const r of due) {
-    try {
-      const v = await verifyProposal(r.id);
-      const [fresh] = await db
-        .select({ confidence: proposals.confidence })
-        .from(proposals)
-        .where(eq(proposals.id, r.id))
-        .limit(1);
-      checked.push({
-        proposal_id: r.id,
-        verdict: v.verdict,
-        confidence: fresh?.confidence != null ? Number(fresh.confidence) : null,
-      });
-    } catch (err) {
-      failures.push({ proposal_id: r.id, error: String(err).slice(0, 200) });
-    }
-  }
-  await db.insert(agentRuns).values({
-    id: randomUUID(),
-    agentId: "monitored-recheck",
-    type: "monitored_recheck",
-    status: "finished",
-    metrics: { checked: checked.length, needs_attention: checked.filter((x) => x.verdict !== "verified").length },
-  });
-  return c.json({ checked, failures }, 200);
+  const { count, failures, ...rest } = await monitoredRecheckBatch(limit);
+  return c.json({ count, failures, ...rest }, 200);
 });
 
 // Standalone Extraction (PRD stage): map a research packet to slug-keyed
@@ -354,37 +175,8 @@ agentsRouter.post(
 agentsRouter.post("/summarize-backlog", agentAuth("research"), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const limit = Math.min(Math.max(Number(body.limit ?? 5) || 5, 1), 10);
-  const rows = await db
-    .select({ slug: entities.slug })
-    .from(entities)
-    .where(
-      sql`description <> '' AND NOT (${entities.metrics} ->> 'what_they_do' IS NOT NULL AND ${entities.metrics} ->> 'what_they_do' <> '')`,
-    )
-    .orderBy(sql`next_research_at ASC NULLS FIRST`)
-    .limit(limit);
-  const summarized: { slug: string; proposalId?: string }[] = [];
-  const failures: { slug: string; error: string }[] = [];
-  for (const r of rows) {
-    try {
-      const q = await queueSummaryProposal(r.slug);
-      summarized.push({ slug: r.slug, proposalId: q.proposalId });
-    } catch (err) {
-      failures.push({ slug: r.slug, error: String(err).slice(0, 200) });
-    }
-  }
-  await db.insert(agentRuns).values({
-    id: randomUUID(),
-    agentId: "summarize-backlog",
-    type: "summarize_backlog",
-    status: failures.length && !summarized.length ? "failed" : "finished",
-    metrics: {
-      limit,
-      count: summarized.length,
-      failures: failures.length,
-      failure_items: failures.slice(0, 10),
-    },
-  });
-  return c.json({ count: summarized.length, summarized, failures }, 200);
+  const { count, failures, ...rest } = await summarizeBacklogBatch(limit);
+  return c.json({ count, failures, ...rest }, 200);
 });
 
 // GitHub release watch: unseen tags on tracked repos → pending
@@ -411,16 +203,8 @@ agentsRouter.get("/triggers", (c) => {
 agentsRouter.post("/adjacency/reconcile", protect(), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const limit = Math.min(Math.max(Number(body.limit ?? 50) || 50, 1), 200);
-  const rows = await db
-    .select({ id: entities.id })
-    .from(entities)
-    .orderBy(sql`ai_adjacency_score ASC NULLS FIRST, updated_at ASC NULLS FIRST`)
-    .limit(limit);
-  const changed = await refreshAdjacency(
-    rows.map((r) => r.id),
-    limit,
-  );
-  return c.json({ checked: rows.length, changed_count: changed.length, changed }, 200);
+  const { count, ...rest } = await reconcileBatch("adjacency", limit);
+  return c.json({ count, ...rest }, 200);
 });
 
 // Criticality reconcile (spec §20): same pattern for the disappearance
@@ -428,16 +212,55 @@ agentsRouter.post("/adjacency/reconcile", protect(), async (c) => {
 agentsRouter.post("/criticality/reconcile", protect(), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const limit = Math.min(Math.max(Number(body.limit ?? 50) || 50, 1), 200);
+  const { count, ...rest } = await reconcileBatch("criticality", limit);
+  return c.json({ count, ...rest }, 200);
+});
+
+// Durable job queue (§30): cron posts jobs, workers claim + run them with
+// retry/backoff/DLQ. Idempotency keys make overlapping ticks safe.
+agentsRouter.post(
+  "/jobs/enqueue",
+  agentAuth("research"),
+  zValidator("json", z.object({ type: z.string().min(1), payload: z.record(z.any()).optional(), idempotency: z.string().optional() })),
+  async (c) => {
+    try {
+      const { type, payload, idempotency } = c.req.valid("json");
+      const r = await enqueueJob(type, payload ?? {}, idempotency);
+      return c.json({ ...r, type }, 202);
+    } catch (err) {
+      return c.json({ error: "enqueue_failed", detail: String(err) }, 400);
+    }
+  },
+);
+
+agentsRouter.get("/jobs", agentAuth("research"), async (c) => {
+  const { db } = await import("../db");
+  const { agentJobs } = await import("../db/schema");
+  const { eq, desc } = await import("drizzle-orm");
+  const status = c.req.query("status");
+  const limit = Math.min(Number(c.req.query("limit") ?? 50) || 50, 200);
   const rows = await db
-    .select({ id: entities.id })
-    .from(entities)
-    .orderBy(sql`criticality_score ASC NULLS FIRST, updated_at ASC NULLS FIRST`)
+    .select()
+    .from(agentJobs)
+    .where(status ? eq(agentJobs.status, status) : undefined)
+    .orderBy(desc(agentJobs.createdAt))
     .limit(limit);
-  const changed = await refreshCriticality(
-    rows.map((r) => r.id),
-    limit,
-  );
-  return c.json({ checked: rows.length, changed_count: changed.length, changed }, 200);
+  return c.json({ count: rows.length, results: rows });
+});
+
+agentsRouter.post("/jobs/run-next", agentAuth("research"), async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const types = Array.isArray(body.types) ? body.types.filter((t: unknown) => typeof t === "string") : undefined;
+  const job = await claimJob(types);
+  if (!job) return c.json({ claimed: false }, 200);
+  try {
+    const out = await dispatchJob(job.type, (job.payload ?? {}) as Record<string, unknown>);
+    await completeJob(job.id, out.runId);
+    return c.json({ claimed: true, job_id: job.id, type: job.type, attempts: job.attempts, ...out }, 200);
+  } catch (err) {
+    await failJob(job.id, String(err));
+    return c.json({ claimed: true, job_id: job.id, type: job.type, error: String(err) }, 500);
+  }
 });
 
 agentsRouter.get("/status", (c) => {

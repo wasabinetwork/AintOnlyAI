@@ -15,13 +15,19 @@ jobs:
     steps:
       # Rotating trigger: week number selects which monitoring trigger kind
       # this Monday covers, so all 14 kinds get covered roughly every quarter.
+      # Enqueued idempotently, then run via the durable-queue worker (§30).
       - name: Scan announcements (weekly x3, rotating trigger)
         run: |
           TRIGGERS="facility facility_opening capacity_expansion funding acquisition ipo partnership product_launch earnings leadership publication regulatory patent production"
           IDX=$(( $(date +%V) % 14 ))
           TRIGGER=$(echo $TRIGGERS | cut -d' ' -f$((IDX + 1)))
           echo "trigger=$TRIGGER"
-          curl -f --max-time 2400 -X POST "https://api.aintonlyai.world/api/v1/agents/announcements/scan" \
+          WEEK=$(date +%F)
+          curl -f --max-time 60 -X POST "https://api.aintonlyai.world/api/v1/agents/jobs/enqueue" \
             -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
             -H "content-type: application/json" \
-            -d "{\"limit\":3,\"trigger\":\"$TRIGGER\"}"
+            -d "{\"type\":\"announcements_scan\",\"payload\":{\"limit\":3,\"trigger\":\"$TRIGGER\"},\"idempotency\":\"weekly-$WEEK-announce\"}"
+          curl -f --max-time 2400 -X POST "https://api.aintonlyai.world/api/v1/agents/jobs/run-next" \
+            -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
+            -H "content-type: application/json" \
+            -d '{"types":["announcements_scan"]}'
