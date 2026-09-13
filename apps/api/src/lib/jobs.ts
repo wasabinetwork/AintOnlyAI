@@ -46,12 +46,21 @@ export async function enqueueJob(
 }
 
 export async function claimJob(types?: string[]): Promise<typeof agentJobs.$inferSelect | null> {
+  // NB: array params don't survive driver binding — build IN with one bound
+  // element per type instead of ANY($array).
+  const typeFilter =
+    types?.length
+      ? sql`AND type IN (${sql.join(
+          types.map((t) => sql`${t}`),
+          sql`, `,
+        )})`
+      : sql``;
   const [job] = await db.execute(
     sql`UPDATE agent_jobs SET status = 'running', claimed_at = NOW(), attempts = attempts + 1
       WHERE id = (
         SELECT id FROM agent_jobs
         WHERE status = 'queued'
-        ${types?.length ? sql`AND type = ANY(${types}::text[])` : sql``}
+        ${typeFilter}
         ORDER BY created_at ASC LIMIT 1
       )
       RETURNING *`,
