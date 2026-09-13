@@ -60,7 +60,10 @@
 <section class="section">
   <div class="container">
     <h2>Explore the AI Stack</h2>
-    <p class="sub">Top to bottom: what has to exist for the AI economy to function. Numbers are live cross-layer links.</p>
+    <p class="sub">
+      Top to bottom: what has to exist for the AI economy to function. Numbers are live cross-layer links.
+      <a style="color:var(--accent);" href="/ecosystem">Walk the build chain →</a>
+    </p>
     <div class="stack">
       {#each layers as layer, i}
         {@const n = layerSize(layer.cats)}

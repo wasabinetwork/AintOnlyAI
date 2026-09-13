@@ -159,6 +159,17 @@ adjacency) is stamped on every materialize, so the loop always picks the
 stalest work first. `.gitea/workflows/triggers.yml` runs the GitHub release
 watch hourly; `announcements.yml` rotates trigger kinds weekly.
 
+## AI Adjacency Score (§19)
+Calculated v1 (`apps/api/src/lib/adjacency.ts`, never hand-assigned):
+`0.25·in-degree/20 + 0.20·out-degree/15 + 0.20·verified-share (Laplace) +
+0.15·category-weight + 0.10·freshness (90d) + 0.10·growth (change-events/30d)`,
+0–100. Recomputed on every materialize touching the entity (bounded, writes
+only on change, each change a change-event) plus nightly
+`POST /agents/adjacency/reconcile`. Tier thresholds (≥85 weekly / ≥70 monthly /
+else quarterly) unchanged. `GET /entities/:slug?explain=1` returns the full
+breakdown (components + weights + formula version) — the score is never a
+black box; the entity page has a "why?" toggle rendering it.
+
 ## Invariant (§13)
 Agents propose; evidence supports; validation decides; the database publishes.
 No agent-reachable path writes canonical tables directly: summaries, releases,

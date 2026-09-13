@@ -29,6 +29,12 @@ jobs:
             -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
             -H "content-type: application/json" \
             -d '{"limit":5}'
+      - name: Adjacency reconcile (calculated scores)
+        run: |
+          curl -f --max-time 1200 -X POST "https://api.aintonlyai.world/api/v1/agents/adjacency/reconcile" \
+            -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
+            -H "content-type: application/json" \
+            -d '{"limit":100}'
       - name: Snapshot metrics for trend history
         run: |
           curl -f --max-time 300 -X POST "https://api.aintonlyai.world/api/v1/browse/metrics/snapshot" \

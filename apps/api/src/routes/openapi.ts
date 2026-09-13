@@ -148,6 +148,7 @@ const doc = {
     "/agents/summarize-backlog": { post: { summary: "Stage missing summaries (research tier)", security: [{ apiKey: [] }], responses: { "200": { description: "OK" } } } },
     "/agents/extract": { post: { summary: "Standalone packet mapping (research tier)", security: [{ apiKey: [] }], responses: { "200": { description: "OK" } } } },
     "/agents/status": { get: { summary: "Provider/model config (public)", responses: { "200": { description: "OK" } } } },
+    "/agents/adjacency/reconcile": { post: { summary: "Recompute stored adjacency scores (admin)", security: [{ apiKey: [] }, { bearer: [] }], responses: { "200": { description: "Checked + changed" } } } },
     "/ingestion/research": {
       post: {
         summary: "Submit raw research (propose tier)",

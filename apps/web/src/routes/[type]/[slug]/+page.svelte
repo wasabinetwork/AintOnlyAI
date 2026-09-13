@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { PageData } from "./$types";
   import { API_BASE, entityUrl } from "$lib/api";
+  import { PREDICATES } from "@aintonlyai/shared";
 
   export let data: PageData;
   $: entity = data.entity;
@@ -12,6 +13,38 @@
   $: relUrl = (id: string) => `/${nodeType(id)}/${id}`;
   $: outgoing = data.relationships.filter((r) => r.subject_id === entity.id);
   $: incoming = data.relationships.filter((r) => r.object_id === entity.id);
+  // §17 derived sections (all conditional — render only when data exists).
+  $: allRels = [...outgoing, ...incoming];
+  $: competitors = allRels.filter((r) => r.predicate === "COMPETES_WITH");
+  $: customers = [
+    ...incoming.filter((r) => r.predicate === "USED_BY"),
+    ...outgoing.filter((r) => r.predicate === "SUPPLIES"),
+  ];
+  $: partners = allRels.filter((r) => r.predicate === "PARTNERS_WITH");
+  $: manufactured = outgoing.filter((r) => r.predicate === "MANUFACTURES" || r.predicate === "DEVELOPS");
+  $: products = [...((entity.metrics?.products ?? []) as string[])];
+  $: operated = outgoing.filter((r) => r.predicate === "OPERATES");
+  $: facilityNodes = (data.graph?.nodes ?? []).filter((n) =>
+    ["facility", "data_center", "energy_project"].includes(n.type),
+  );
+  $: researchNodes = (data.graph?.nodes ?? []).filter((n) =>
+    ["paper", "dataset", "standard", "github_repository", "research_lab", "university"].includes(n.type),
+  );
+  $: paperSources = (data.claims ?? []).flatMap((c) => c.sources ?? []).filter((s) =>
+    ["academic_paper", "dataset"].includes(s.type ?? ""),
+  );
+  $: allSources = (() => {
+    const seen = new Map();
+    for (const c of data.claims ?? []) for (const s of c.sources ?? []) if (s?.url && !seen.has(s.url)) seen.set(s.url, s);
+    return [...seen.values()];
+  })();
+  $: verifiedShare = data.claims.length
+    ? data.claims.filter((c) => c.verified).length / data.claims.length
+    : null;
+  $: avgRel = allSources.length
+    ? allSources.reduce((a, s) => a + (s.reliability ?? 0.55), 0) / allSources.length
+    : null;
+  $: fmtDate = (v: unknown) => (v ? String(v).slice(0, 10) : null);
   // Ecosystem map (PRD §18): neighborhood grouped into category bands with
   // predicate-labeled edges and a depth selector (default 2, server-rendered).
   let graph = data.graph;
@@ -20,6 +53,29 @@
   let asOfDate = "";
   let asOfLoading = false;
   let asOfResult: any = null;
+  let adjOpen = false;
+  let adjLoading = false;
+  let adjData: any = null;
+  $: adjRows = (adjData?.computed
+    ? (Object.entries(adjData.computed.components) as [string, any][])
+    : []) as [string, { value?: unknown; normalized?: number | null }][];
+  $: adjPts = (k: string, v: { value?: unknown; normalized?: number | null }) => {
+    const w = adjData?.computed?.weights?.[k] ?? 0;
+    const base = typeof v.normalized === "number" ? v.normalized : typeof v.value === "number" ? v.value : 0;
+    return Math.round(base * w * 100);
+  };
+  async function loadAdj() {
+    adjOpen = !adjOpen;
+    if (!adjOpen || adjData) return;
+    adjLoading = true;
+    try {
+      const r = await fetch(`${API_BASE}/api/v1/entities/${entity.id}?explain=1`);
+      if (r.ok) adjData = (await r.json()).adjacency_explanation;
+    } catch {
+      // leave empty
+    }
+    adjLoading = false;
+  }
   async function loadAsOf() {
     if (!asOfDate) return;
     asOfLoading = true;
@@ -33,17 +89,30 @@
     }
     asOfLoading = false;
   }
-  async function setDepth(d: number) {
-    mapDepth = d;
+  let mapDir: "outgoing" | "incoming" | "both" = "both";
+  let mapPred = "";
+  let mapZoom = 1;
+  async function reloadMap() {
     mapLoading = true;
     try {
-      const r = await fetch(`${API_BASE}/api/v1/graph/${entity.id}?depth=${d}`);
+      const r = await fetch(
+        `${API_BASE}/api/v1/graph/${entity.id}?depth=${mapDepth}&dir=${mapDir}${mapPred ? `&predicate=${mapPred}` : ""}`,
+      );
       if (r.ok) graph = await r.json();
     } catch {
       // keep previous graph on failure
     }
     mapLoading = false;
   }
+  async function setDepth(d: number) {
+    mapDepth = d;
+    await reloadMap();
+  }
+  $: mapViewBox = (() => {
+    const w = 300 / mapZoom;
+    const h = 360 / mapZoom;
+    return `${150 - w / 2} ${180 - h / 2} ${w} ${h}`;
+  })();
   $: mapNodes = (graph?.nodes ?? []).filter((n) => n.id !== entity.id).slice(0, 18);
   $: mapBands = (() => {
     const m = new Map<string, typeof mapNodes>();
@@ -145,6 +214,13 @@
         <span class="pill">Confidence {Math.round(entity.confidence * 100)}%</span>
       {/if}
     </div>
+    <p class="meta" style="margin-top:10px;">
+      {[entity.country, entity.founded ? `founded ${entity.founded}` : null, entity.ticker ? `ticker ${entity.ticker}` : null]
+        .filter(Boolean)
+        .join(" · ")}
+      {#if entity.updated_at}<br />Updated {fmtDate(entity.updated_at)}{#if entity.last_researched_at} · researched {fmtDate(entity.last_researched_at)}{/if}{#if entity.last_verified_at} · verified {fmtDate(entity.last_verified_at)}{/if}{#if entity.next_research_at} · next review {fmtDate(entity.next_research_at)}{/if}{#if entity.created_at} · listed {fmtDate(entity.created_at)}{/if}
+      {/if}
+    </p>
   </div>
 </section>
 
@@ -207,6 +283,99 @@
     {/if}
   </div>
 
+  {#if products.length || manufactured.length}
+    <div class="card">
+      <h3>Products</h3>
+      {#if products.length}
+        <div style="margin-bottom:8px;">
+          {#each products as p}<span class="pill">{p}</span>{/each}
+        </div>
+      {/if}
+      {#each manufactured as r}
+        <div class="rel">
+          <span class="pred">{r.predicate}</span>
+          <a href={relUrl(r.object_id)}>{r.object_id.replace("ent_", "")}</a>
+          {#if r.verified}<span class="verified">✓</span>{/if}
+        </div>
+      {/each}
+    </div>
+  {/if}
+
+  {#if customers.length || partners.length}
+    <div class="card">
+      <h3>Customers &amp; Partners</h3>
+      {#each customers as r}
+        <div class="rel">
+          <a href={relUrl(r.subject_id === entity.id ? r.object_id : r.subject_id)}>{(r.subject_id === entity.id ? r.object_id : r.subject_id).replace("ent_", "")}</a>
+          <span class="pred">{r.predicate === "SUPPLIES" ? "customer" : "uses"}</span>
+          {#if r.verified}<span class="verified">✓</span>{/if}
+        </div>
+      {/each}
+      {#each partners as r}
+        <div class="rel">
+          <a href={relUrl(r.subject_id === entity.id ? r.object_id : r.subject_id)}>{(r.subject_id === entity.id ? r.object_id : r.subject_id).replace("ent_", "")}</a>
+          <span class="pred">partner</span>
+          {#if r.verified}<span class="verified">✓</span>{/if}
+        </div>
+      {/each}
+    </div>
+  {/if}
+
+  {#if competitors.length}
+    <div class="card">
+      <h3>Competitors</h3>
+      {#each competitors as r}
+        <div class="rel">
+          <a href={relUrl(r.subject_id === entity.id ? r.object_id : r.subject_id)}>{(r.subject_id === entity.id ? r.object_id : r.subject_id).replace("ent_", "")}</a>
+          {#if r.verified}<span class="verified">✓</span>{/if}
+          <span style="margin-left:auto; color:var(--muted); font-size:12px;">{Math.round((r.confidence ?? 0) * 100)}%</span>
+        </div>
+      {/each}
+    </div>
+  {/if}
+
+  {#if operated.length || facilityNodes.length}
+    <div class="card">
+      <h3>Facilities</h3>
+      {#if entity.metrics?.capacity_mw}
+        <p class="meta" style="margin-bottom:8px;">
+          Capacity {entity.metrics.capacity_mw} MW{#if entity.metrics.capacity_status} · {entity.metrics.capacity_status}{/if}{#if entity.metrics.site} · {entity.metrics.site}{/if}{#if entity.metrics.city} · {entity.metrics.city}{/if}
+        </p>
+      {/if}
+      {#each operated as r}
+        <div class="rel">
+          <span class="pred">operates</span>
+          <a href={relUrl(r.object_id)}>{r.object_id.replace("ent_", "")}</a>
+          {#if r.verified}<span class="verified">✓</span>{/if}
+        </div>
+      {/each}
+      {#each facilityNodes.filter((n) => n.id !== entity.id).slice(0, 8) as n}
+        <div class="rel">
+          <a href={entityUrl(n)}>{n.name}</a>
+          <span class="meta">{n.type.replace(/_/g, " ")}</span>
+        </div>
+      {/each}
+    </div>
+  {/if}
+
+  {#if researchNodes.filter((n) => n.id !== entity.id).length || paperSources.length}
+    <div class="card">
+      <h3>Research</h3>
+      {#each researchNodes.filter((n) => n.id !== entity.id).slice(0, 8) as n}
+        <div class="rel">
+          <a href={entityUrl(n)}>{n.name}</a>
+          <span class="meta">{n.type.replace(/_/g, " ")}</span>
+        </div>
+      {/each}
+      {#each paperSources.slice(0, 6) as s}
+        <div class="meta" style="margin-top:2px;">
+          {#if s.url}<a style="color:var(--accent);" href={s.url} target="_blank" rel="noreferrer">{s.title || s.url}</a>{:else}{s.title}{/if}
+          {#if s.publisher} · {s.publisher}{/if}
+        </div>
+      {/each}
+    </div>
+  {/if}
+
   {#if mapNodes.length}
     <div class="card">
       <h3>Ecosystem Map</h3>
@@ -221,9 +390,32 @@
             on:click={() => setDepth(d)}
           >{d}</button>
         {/each}
+        <select
+          bind:value={mapDir}
+          on:change={reloadMap}
+          disabled={mapLoading}
+          aria-label="Direction"
+          style="background:var(--surface-2); border:1px solid var(--border); color:var(--text); padding:2px 6px; border-radius:8px; font-size:12px;"
+        >
+          <option value="both">both</option>
+          <option value="outgoing">depends on</option>
+          <option value="incoming">depended on by</option>
+        </select>
+        <select
+          bind:value={mapPred}
+          on:change={reloadMap}
+          disabled={mapLoading}
+          aria-label="Predicate"
+          style="background:var(--surface-2); border:1px solid var(--border); color:var(--text); padding:2px 6px; border-radius:8px; font-size:12px; max-width:130px;"
+        >
+          <option value="">all relations</option>
+          {#each PREDICATES as p}<option value={p}>{p.replace(/_/g, " ").toLowerCase()}</option>{/each}
+        </select>
+        <button class="depth-btn" disabled={mapLoading || mapZoom >= 3} on:click={() => (mapZoom = Math.min(3, mapZoom + 0.5))} title="Zoom in">+</button>
+        <button class="depth-btn" disabled={mapLoading || mapZoom <= 1} on:click={() => (mapZoom = Math.max(1, mapZoom - 0.5))} title="Zoom out">−</button>
         {#if mapLoading}<span class="meta"> loading…</span>{/if}
       </p>
-      <svg viewBox="0 0 300 360" style="width:100%; max-width:560px; display:block; margin:0 auto;" role="img" aria-label="Ecosystem graph">
+      <svg viewBox={mapViewBox} style="width:100%; max-width:560px; display:block; margin:0 auto;" role="img" aria-label="Ecosystem graph">
         {#each (graph?.edges ?? []) as e}
           {@const a = mapPosById.get(e.subject_id)}
           {@const b = mapPosById.get(e.object_id)}
@@ -235,6 +427,7 @@
               text-anchor="middle"
               font-size="6.5"
               fill="var(--muted)"
+              class="edge-label"
             >{e.predicate.replace(/_/g, " ").toLowerCase()}</text>
           {/if}
         {/each}
@@ -303,6 +496,48 @@
     </div>
   {/if}
 
+  {#if verifiedShare !== null || allSources.length}
+    <div class="card">
+      <h3>Data Confidence</h3>
+      <p class="meta">
+        {#if entity.confidence}Overall {Math.round(entity.confidence * 100)}%{/if}
+        {#if verifiedShare !== null} · {Math.round(verifiedShare * 100)}% of {data.claims.length} claims verified{/if}
+        {#if allSources.length} · {allSources.length} source(s){/if}
+        {#if avgRel !== null} · mean reliability {Math.round(avgRel * 100)}%{/if}
+        {#if entity.ai_adjacency_score} · AI Adjacency {entity.ai_adjacency_score}/100
+          <button class="depth-btn" on:click={loadAdj}>{adjOpen ? "hide" : "why?"}</button>{/if}
+      </p>
+      {#if adjOpen}
+        <div class="card" style="margin:8px 0 0; border-color:var(--green);">
+          {#if adjLoading}<span class="meta">computing…</span>
+          {:else if adjData?.computed}
+            <div class="meta">Calculated {adjData.computed.version} — recomputed on every materialize + nightly reconcile. Seed baselines are superseded.</div>
+            {#each adjRows as [k, v]}
+              <div class="rel">
+                <span>{k.replace(/_/g, " ")} <span class="meta">(×{Math.round((adjData.computed.weights[k] ?? 0) * 100)}%)</span></span>
+                <span class="meta" style="margin-left:auto;">{typeof v.value === "object" ? JSON.stringify(v.value)?.slice(0, 60) : String(v.value ?? "—")} → +{adjPts(k, v)} pts</span>
+              </div>
+            {/each}
+          {:else}<span class="meta">No breakdown available.</span>{/if}
+        </div>
+      {/if}
+    </div>
+  {/if}
+
+  {#if allSources.length}
+    <div class="card">
+      <h3>Sources ({allSources.length})</h3>
+      {#each allSources.slice(0, 20) as s}
+        <div class="meta" style="margin-top:2px;">
+          {#if s.url}<a style="color:var(--accent);" href={s.url} target="_blank" rel="noreferrer">{s.title || s.url}</a>{:else}{s.title}{/if}
+          {#if s.type && s.type !== "web"} · {s.type.replace(/_/g, " ")}{/if}
+          {#if s.publisher} · {s.publisher}{/if}
+          {#if s.reliability} · rel {Math.round(s.reliability * 100)}%{/if}
+        </div>
+      {/each}
+    </div>
+  {/if}
+
   {#if (data.history ?? []).length}
     <div class="card">
       <h3>Timeline</h3>
@@ -345,6 +580,15 @@
 </div>
 
 <style>
+  .rel {
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 480px) {
+    .edge-label {
+      display: none;
+    }
+  }
   .depth-btn {
     border: 1px solid var(--border);
     background: var(--surface-2);

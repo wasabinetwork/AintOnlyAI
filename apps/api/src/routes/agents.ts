@@ -4,9 +4,10 @@ import { z } from "zod";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { entities } from "../db/schema";
-import { agentAuth } from "../lib/auth";
+import { agentAuth, protect } from "../lib/auth";
 import { runResearch, runDiscovery, runEnrich, extractResearch } from "../lib/agents";
 import { scanAnnouncements, scanReleases, TRIGGER_QUERIES } from "../lib/announce";
+import { refreshAdjacency } from "../lib/adjacency";
 import { queueSummaryProposal } from "../lib/summarize";
 import { searchProvider } from "../lib/search";
 
@@ -215,6 +216,25 @@ agentsRouter.post("/releases/scan", agentAuth("research"), async (c) => {
 
 agentsRouter.get("/triggers", (c) => {
   return c.json({ triggers: Object.keys(TRIGGER_QUERIES) });
+});
+
+// Adjacency reconcile (spec §19): recompute stored scores for the stalest
+// entities (bounded). Scores persist only on change, each as a change-event.
+// Runs nightly after the monitor step; materialize already refreshes touched
+// entities inline, so this catches drift on untouched rows.
+agentsRouter.post("/adjacency/reconcile", protect(), async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const limit = Math.min(Math.max(Number(body.limit ?? 50) || 50, 1), 200);
+  const rows = await db
+    .select({ id: entities.id })
+    .from(entities)
+    .orderBy(sql`updated_at ASC NULLS FIRST`)
+    .limit(limit);
+  const changed = await refreshAdjacency(
+    rows.map((r) => r.id),
+    limit,
+  );
+  return c.json({ checked: rows.length, changed_count: changed.length, changed }, 200);
 });
 
 agentsRouter.get("/status", (c) => {

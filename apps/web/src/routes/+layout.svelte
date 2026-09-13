@@ -56,6 +56,7 @@
       <div class="footer-heading">Explore</div>
       <a href="/search">Explore</a>
       <a href="/directory">Directory</a>
+      <a href="/ecosystem">Ecosystem chain</a>
       <a href="/screener">Screener</a>
       <a href="/compare">Compare</a>
       <a href="/metrics">Metrics</a>

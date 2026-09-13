@@ -455,16 +455,17 @@ browseRouter.get("/events", async (c) => {
   });
 });
 
-// GET /api/v1/browse/layer-flows — cross-category edge counts for the stack
-// diagram (PRD §3): {from, to, count} over categorized endpoints only, both
-// directions collapsed, self-pairs excluded.
+// GET /api/v1/browse/layer-flows — DIRECTIONAL cross-category edge counts
+// for the stack diagram + ecosystem chain (§18): {from, to, count} follows
+// the relationship subject→object direction (self-pairs excluded), so arrows
+// point the way dependencies actually flow.
 browseRouter.get("/layer-flows", async (c) => {
   const r = (await db.execute(sql`
     WITH ec AS (
       SELECT e.id, v AS category
       FROM entities e, jsonb_array_elements_text(e.categories) AS v
     )
-    SELECT LEAST(a.category, b.category) AS a, GREATEST(a.category, b.category) AS b, COUNT(*)::int AS count
+    SELECT a.category AS a, b.category AS b, COUNT(*)::int AS count
     FROM relationships r
     JOIN ec a ON a.id = r.subject_id
     JOIN ec b ON b.id = r.object_id

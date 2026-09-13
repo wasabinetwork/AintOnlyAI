@@ -6,6 +6,7 @@ import { proposals, entities, relationships, claims, sources, agentRuns, changeE
 import { emitEvent } from "../lib/events";
 import { protect, agentAuth } from "../lib/auth";
 import { resolveSourceType, publisherOf, reliabilityFor, normalizeUrl, contentHashFor } from "../lib/sources";
+import { refreshAdjacency } from "../lib/adjacency";
 
 export { normalizeUrl, contentHashFor };
 import { ensureSchemaColumns } from "./browse";
@@ -554,6 +555,17 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
       .update(changeEvents)
       .set({ sourceIds: [...srcs] })
       .where(eq(changeEvents.id, t.eventId));
+  }
+
+  // 7. Adjacency recompute (spec §19): touched entities + new rel endpoints
+  // get their calculated score persisted (bounded; writes only on change).
+  try {
+    await refreshAdjacency([
+      ...idBySlug.values(),
+      ...insertedRels.flatMap((r) => [r.subjectId, r.objectId]),
+    ]);
+  } catch (e) {
+    console.error("[materialize] adjacency refresh failed:", e);
   }
 
   return {

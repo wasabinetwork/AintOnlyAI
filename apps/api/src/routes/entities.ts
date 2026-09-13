@@ -11,6 +11,7 @@ import {
 import { PREDICATES, canonicalCategories, canonicalSubcategories } from "@aintonlyai/shared";
 import { protect } from "../lib/auth";
 import { emitEvent } from "../lib/events";
+import { computeAdjacency } from "../lib/adjacency";
 
 // List pagination contract: limit ≤ 200, offset ≤ 5000, NaN-safe.
 // Every list endpoint returns {count, results}.
@@ -91,33 +92,18 @@ entitiesRouter.get("/:id", async (c) => {
     .limit(1);
   if (!row) return c.json({ error: "not found" }, 404);
   const base = serializeEntity(row);
-  // ?explain=1 — adjacency provenance (PRD §19: never a black box).
-  // Scores are curator/seed-assigned baselines refined by research; the
-  // explanation exposes the signals visible around the score, not a formula.
+  // ?explain=1 — full score provenance (spec §19: never a black box).
+  // The stored score is recomputed from live graph signals; the breakdown
+  // shows every component, weight, and the formula version.
   if (c.req.query("explain") === "1") {
-    const [rels, clms] = await Promise.all([
-      db
-        .select({ id: relationships.id })
-        .from(relationships)
-        .where(or(eq(relationships.subjectId, row.id), eq(relationships.objectId, row.id))),
-      db
-        .select({ verified: claims.verified })
-        .from(claims)
-        .where(eq(claims.subjectEntityId, row.id)),
-    ]);
-    const verified = clms.filter((x) => x.verified).length;
+    const breakdown = await computeAdjacency(row.id);
     return c.json({
       ...base,
       adjacency_explanation: {
-        score: base.ai_adjacency_score,
+        stored_score: base.ai_adjacency_score,
+        computed: breakdown,
         provenance:
-          "Curator-assigned baseline (seed) refined by agent research; no closed formula.",
-        signals: {
-          relationships: rels.length,
-          claims: clms.length,
-          verified_claims: verified,
-          categories: (row.categories ?? []).length,
-        },
+          "Calculated v1 score: recomputed on every materialize touching this entity plus nightly reconciliation. Seed baselines are superseded on first recompute.",
       },
     });
   }

@@ -38,7 +38,7 @@ Two credential kinds exist:
 |--------|------|-------|
 | GET | `/entities` | Query: `type`, `category`, `subcategory`, `q`, `verified=1`, `has_ticker=1`, `hide_stubs=1`, `sort` (`recent`/`connections`/`created`), `limit` (≤200), `offset` (≤5000). Lists enveloped `{count, results}`. |
 | GET | `/companies`, `/projects`, `/technologies`, `/research` | Entities filtered by type. |
-| GET | `/entities/:slug` | Single entity (`?explain=1` adds adjacency provenance). |
+| GET | `/entities/:slug` | Single entity (`?explain=1` adds the full adjacency breakdown: stored score, per-component contributions, weights, formula version). |
 | GET | `/entities/:slug/relationships` | Incoming + outgoing relationships. |
 | GET | `/entities/:slug/claims` | Claims with embedded sources. |
 | GET | `/entities/:slug/history?at=ISO` | Best-effort entity state as of T (rewound change-events + explicit gaps). |
@@ -94,6 +94,7 @@ Two credential kinds exist:
 | POST | `/agents/summarize` | `{ slug }` → summary staged as pending `entity_summary` proposal (`202`); approve writes `metrics`. |
 | POST | `/agents/summarize-backlog` | `{ limit }` → stage summaries for entities lacking them (nightly). |
 | POST | `/agents/extract` | `{ packet }` → standalone packet mapping, no proposal created. |
+| POST | `/agents/adjacency/reconcile` | **Admin.** Recompute stored AI Adjacency scores (`{limit}`, default 50); writes only on change, each as a change-event. |
 | POST | `/proposals/:id/verify` | Re-run verification on demand, returns the verdict (no publish). |
 | GET | `/agents/status` | Reports search provider + LLM config (no auth). |
 
