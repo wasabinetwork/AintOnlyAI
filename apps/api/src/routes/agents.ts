@@ -8,6 +8,7 @@ import { agentAuth, protect } from "../lib/auth";
 import { runResearch, runDiscovery, runEnrich, extractResearch } from "../lib/agents";
 import { scanAnnouncements, scanReleases, TRIGGER_QUERIES } from "../lib/announce";
 import { refreshAdjacency } from "../lib/adjacency";
+import { refreshCriticality } from "../lib/criticality";
 import { queueSummaryProposal } from "../lib/summarize";
 import { searchProvider } from "../lib/search";
 
@@ -49,18 +50,19 @@ agentsRouter.post("/discover", agentAuth("research"), zValidator("json", discove
 agentsRouter.post("/monitor", agentAuth("research"), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const limit = Math.min(Math.max(Number(body.limit ?? 4) || 4, 1), 10);
-  // Coverage-gap ordering: uncategorized stubs first, then orphans (no
-  // relationships), then holders of unverified claims, then stalest
-  // next_research_at. Staleness alone no longer sets the agenda.
+  // Coverage-gap ordering with overdue-kind priority: overdue critical
+  // infrastructure first (daily cadence matters), then uncategorized stubs,
+  // orphans, unverified-claim holders, then stalest next_research_at.
   const cands = await db
     .select({ id: entities.id, slug: entities.slug, name: entities.name })
     .from(entities)
     .orderBy(
       sql`CASE
-        WHEN categories = '[]'::jsonb THEN 0
-        WHEN NOT EXISTS (SELECT 1 FROM relationships r WHERE r.subject_id = entities.id OR r.object_id = entities.id) THEN 1
-        WHEN EXISTS (SELECT 1 FROM claims c WHERE c.subject_entity_id = entities.id AND c.verified = false) THEN 2
-        ELSE 3
+        WHEN next_research_at < NOW() AND type IN ('data_center', 'facility', 'energy_project') THEN 0
+        WHEN categories = '[]'::jsonb THEN 1
+        WHEN NOT EXISTS (SELECT 1 FROM relationships r WHERE r.subject_id = entities.id OR r.object_id = entities.id) THEN 2
+        WHEN EXISTS (SELECT 1 FROM claims c WHERE c.subject_entity_id = entities.id AND c.verified = false) THEN 3
+        ELSE 4
       END`,
       sql`next_research_at ASC NULLS FIRST`,
     )
@@ -231,6 +233,23 @@ agentsRouter.post("/adjacency/reconcile", protect(), async (c) => {
     .orderBy(sql`ai_adjacency_score ASC NULLS FIRST, updated_at ASC NULLS FIRST`)
     .limit(limit);
   const changed = await refreshAdjacency(
+    rows.map((r) => r.id),
+    limit,
+  );
+  return c.json({ checked: rows.length, changed_count: changed.length, changed }, 200);
+});
+
+// Criticality reconcile (spec §20): same pattern for the disappearance
+// score — NULLS FIRST so uncovered rows fill in, then stalest.
+agentsRouter.post("/criticality/reconcile", protect(), async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const limit = Math.min(Math.max(Number(body.limit ?? 50) || 50, 1), 200);
+  const rows = await db
+    .select({ id: entities.id })
+    .from(entities)
+    .orderBy(sql`criticality_score ASC NULLS FIRST, updated_at ASC NULLS FIRST`)
+    .limit(limit);
+  const changed = await refreshCriticality(
     rows.map((r) => r.id),
     limit,
   );

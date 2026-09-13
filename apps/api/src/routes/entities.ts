@@ -1,7 +1,7 @@
 import { Hono } from "hono";
-import { eq, and, or, sql, desc } from "drizzle-orm";
+import { eq, and, or, sql, desc, inArray } from "drizzle-orm";
 import { db } from "../db";
-import { entities, relationships, claims, changeEvents, events, sources } from "../db/schema";
+import { entities, relationships, claims, changeEvents, events, sources, proposals } from "../db/schema";
 import {
   serializeEntity,
   serializeRelationship,
@@ -12,6 +12,7 @@ import { PREDICATES, canonicalCategories, canonicalSubcategories } from "@ainton
 import { protect } from "../lib/auth";
 import { emitEvent } from "../lib/events";
 import { computeAdjacency } from "../lib/adjacency";
+import { computeCriticality, impactSimulation } from "../lib/criticality";
 
 // List pagination contract: limit ≤ 200, offset ≤ 5000, NaN-safe.
 // Every list endpoint returns {count, results}.
@@ -286,6 +287,128 @@ export async function graphHandler(c: any) {
   });
 }
 
+// GET /api/v1/graph/:entityId/impact — removal simulation (spec §20):
+// "what happens if X disappears?" Downstream reachable with/without the
+// node, criticality breakdown, and sample impact paths.
+export async function impactHandler(c: any) {
+  const idOrSlug = c.req.param("entityId");
+  const [root] = await db
+    .select({ id: entities.id, name: entities.name })
+    .from(entities)
+    .where(or(eq(entities.id, idOrSlug), eq(entities.slug, idOrSlug)))
+    .limit(1);
+  if (!root) return c.json({ error: "not found" }, 404);
+  const [breakdown, sim] = await Promise.all([
+    computeCriticality(root.id),
+    impactSimulation(root.id),
+  ]);
+  if (!breakdown || !sim) return c.json({ error: "not found" }, 404);
+  return c.json({
+    entity_id: root.id,
+    name: root.name,
+    criticality: breakdown,
+    disappearance: {
+      direct_dependents: sim.direct_dependents,
+      transitive_dependents: sim.transitive_dependents,
+      sample_paths: sim.sample_paths,
+    },
+  });
+}
+
+// GET /api/v1/entities/:id/evidence — the spec §22 breakdown view:
+// per-entity source composition by quality band, publisher independence,
+// recency histogram, and stance agreement joined from recent proposal
+// verifications (supports/refutes per matched claim statement).
+const QUALITY_BANDS: Record<string, string[]> = {
+  authoritative: ["sec_filing", "financial_filing", "academic_paper", "patent", "government_document", "regulatory_document", "dataset"],
+  professional: ["news_article", "press_release", "industry_report", "investor_presentation", "technical_documentation", "conference_presentation", "company_website"],
+  informal: ["web", "social_media", "dev_community", "job_posting", "procurement_announcement"],
+};
+
+entitiesRouter.get("/:id/evidence", async (c) => {
+  const idOrSlug = c.req.param("id");
+  const [row] = await db
+    .select({ id: entities.id })
+    .from(entities)
+    .where(or(eq(entities.id, idOrSlug), eq(entities.slug, idOrSlug)))
+    .limit(1);
+  if (!row) return c.json({ error: "not found" }, 404);
+  const clms = await db.select().from(claims).where(eq(claims.subjectEntityId, row.id));
+  const srcIds = [...new Set(clms.flatMap((x) => (x.sourceIds ?? []) as string[]))];
+  const srcs = srcIds.length
+    ? await db.select().from(sources).where(inArray(sources.id, srcIds))
+    : [];
+  const bands: Record<string, number> = { authoritative: 0, professional: 0, informal: 0, unknown: 0 };
+  const publishers = new Set<string>();
+  const recency = { under_90d: 0, under_365d: 0, older: 0, undated: 0 };
+  const nowMs = Date.now();
+  for (const s of srcs) {
+    const band = Object.entries(QUALITY_BANDS).find(([, t]) => t.includes(s.type ?? ""))?.[0] ?? "unknown";
+    bands[band]++;
+    if (s.publisher) publishers.add(s.publisher);
+    if (!s.publishedAt) recency.undated++;
+    else {
+      const age = nowMs - new Date(s.publishedAt).getTime();
+      if (age < 90 * 86400000) recency.under_90d++;
+      else if (age < 365 * 86400000) recency.under_365d++;
+      else recency.older++;
+    }
+  }
+  // Agreement join: match canonical claim statements against stances recorded
+  // in recent proposal verifications (bounded scan, newest 100).
+  const recentProps = await db
+    .select({ payload: proposals.payload })
+    .from(proposals)
+    .orderBy(desc(proposals.createdAt))
+    .limit(100);
+  const stanceByStatement = new Map<string, { supports: number; refutes: number }>();
+  for (const p of recentProps) {
+    const pl = (p.payload ?? {}) as any;
+    const pcl: any[] = pl.claims ?? [];
+    for (const st of pl.verification?.stances ?? []) {
+      const stmt = pcl[st.i]?.statement;
+      if (!stmt) continue;
+      const e = stanceByStatement.get(stmt) ?? { supports: 0, refutes: 0 };
+      if (st.stance === "supports") e.supports++;
+      else if (st.stance === "refutes") e.refutes++;
+      stanceByStatement.set(stmt, e);
+    }
+  }
+  const claimAgreement = clms.map((x) => {
+    const a = stanceByStatement.get(x.statement ?? "");
+    const total = (a?.supports ?? 0) + (a?.refutes ?? 0);
+    return {
+      claim_id: x.id,
+      statement: (x.statement ?? "").slice(0, 120),
+      verified: x.verified,
+      asserted_confidence: Number(x.confidence ?? 0),
+      supports: a?.supports ?? 0,
+      refutes: a?.refutes ?? 0,
+      corroborated: total > 0 ? (a!.supports / total) : null,
+    };
+  });
+  const tot = claimAgreement.reduce((a, x) => a + x.supports + x.refutes, 0);
+  const ref = claimAgreement.reduce((a, x) => a + x.refutes, 0);
+  return c.json({
+    entity_id: row.id,
+    claims: clms.length,
+    verified_share: clms.length
+      ? clms.filter((x) => x.verified).length / clms.length
+      : null,
+    sources: {
+      total: srcs.length,
+      by_quality_band: bands,
+      distinct_publishers: publishers.size,
+      recency,
+    },
+    agreement: {
+      stances_recorded: tot,
+      refute_rate: tot > 0 ? ref / tot : null,
+      claims: claimAgreement,
+    },
+  });
+});
+
 export function buildTypeRouter(type: string) {
   const r = new Hono();
   r.get("/", (c) => listEntities(c, type));
@@ -358,6 +481,7 @@ entitiesRouter.post("/:id/merge", protect(), async (c) => {
       description: winner.description || loser.description,
       website: winner.website || loser.website,
       country: winner.country || loser.country,
+      updatedAt: new Date(),
     })
     .where(eq(entities.id, winner.id));
   await db.delete(entities).where(eq(entities.id, loser.id));

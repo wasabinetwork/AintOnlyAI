@@ -30,12 +30,15 @@ export function serializeEntity(e: EntityRow) {
     metrics: e.metrics,
     confidence: num(e.confidence),
     ai_adjacency_score: e.aiAdjacencyScore,
+    criticality_score: (e as any).criticalityScore ?? null,
     ticker: e.ticker,
     created_at: iso(e.createdAt),
     updated_at: iso(e.updatedAt),
     last_researched_at: iso(e.lastResearchedAt),
     last_verified_at: iso(e.lastVerifiedAt),
     next_research_at: iso(e.nextResearchAt),
+    overdue:
+      e.nextResearchAt != null ? new Date(e.nextResearchAt).getTime() < Date.now() : null,
   };
 }
 

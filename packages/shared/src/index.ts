@@ -168,6 +168,7 @@ export interface Entity {
   metrics: Record<string, unknown>;
   confidence: number;
   ai_adjacency_score: number | null;
+  criticality_score?: number | null;
   ticker?: string | null;
   // View-only joins (populated at serialize/read time, not stored on the row).
   sources?: Source[];
@@ -177,6 +178,7 @@ export interface Entity {
   last_researched_at: string | null;
   last_verified_at: string | null;
   next_research_at: string | null;
+  overdue?: boolean | null;
 }
 
 export interface Source {

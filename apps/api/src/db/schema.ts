@@ -45,6 +45,7 @@ export const entities = pgTable(
     metrics: jsonb("metrics").$type<Record<string, unknown>>().notNull().default({}),
     confidence: numeric("confidence", { precision: 3, scale: 2 }).notNull().default("0"),
     aiAdjacencyScore: integer("ai_adjacency_score"),
+    criticalityScore: integer("criticality_score"),
     ticker: text("ticker"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

@@ -220,6 +220,7 @@
         .join(" · ")}
       {#if entity.updated_at}<br />Updated {fmtDate(entity.updated_at)}{#if entity.last_researched_at} · researched {fmtDate(entity.last_researched_at)}{/if}{#if entity.last_verified_at} · verified {fmtDate(entity.last_verified_at)}{/if}{#if entity.next_research_at} · next review {fmtDate(entity.next_research_at)}{/if}{#if entity.created_at} · listed {fmtDate(entity.created_at)}{/if}
       {/if}
+      {#if entity.overdue}<br /><span style="color:#e0a800;">⚠ research overdue — re-review queued</span>{/if}
     </p>
   </div>
 </section>
@@ -506,6 +507,8 @@
         {#if avgRel !== null} · mean reliability {Math.round(avgRel * 100)}%{/if}
         {#if entity.ai_adjacency_score} · AI Adjacency {entity.ai_adjacency_score}/100
           <button class="depth-btn" on:click={loadAdj}>{adjOpen ? "hide" : "why?"}</button>{/if}
+        {#if entity.criticality_score !== null && entity.criticality_score !== undefined} · Criticality {entity.criticality_score}/100{/if}
+        · <a style="color:var(--accent);" href={`${API_BASE}/api/v1/entities/${entity.id}/evidence`} target="_blank" rel="noreferrer">evidence breakdown →</a>
       </p>
       {#if adjOpen}
         <div class="card" style="margin:8px 0 0; border-color:var(--green);">
@@ -521,6 +524,17 @@
           {:else}<span class="meta">No breakdown available.</span>{/if}
         </div>
       {/if}
+    </div>
+  {/if}
+
+  {#if entity.criticality_score !== null && entity.criticality_score !== undefined}
+    <div class="card" style="border-color:#e0a800;">
+      <h3>If {entity.name} disappeared</h3>
+      <p class="meta">
+        Criticality {entity.criticality_score}/100 (calculated v1 — downstream reach,
+        substitutes, concentration, geography, uniqueness).
+        <a style="color:var(--accent);" href={`${API_BASE}/api/v1/graph/${entity.id}/impact`} target="_blank" rel="noreferrer">Impact analysis →</a>
+      </p>
     </div>
   {/if}
 

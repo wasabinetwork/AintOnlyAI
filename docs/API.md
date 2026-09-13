@@ -46,6 +46,8 @@ Two credential kinds exist:
 | POST | `/entities/:slug/merge` | **Admin.** Merge into `{into}` slug: repoints rels/claims/events, unions categories/aliases, deletes loser. |
 | DELETE | `/entities/:slug` | **Admin.** FK-safe delete; emits `relationship.removed` / `claim.changed` (removed) for the cascade. |
 | GET | `/graph/:entityId` | Relationship graph: slug or id accepted, `depth` (default 3, max 6), `dir` (`outgoing`/`incoming`/`both`), `predicate` filter, `category` node filter (root always kept). |
+| GET | `/graph/:entityId/impact` | Removal simulation: downstream with/without the node, criticality breakdown, sample impact paths. |
+| GET | `/entities/:slug/evidence` | §22 breakdown: source quality bands, publisher independence, recency, per-claim agreement. |
 
 ## Browse / search
 | Method | Path | Notes |
@@ -63,6 +65,7 @@ Two credential kinds exist:
 | GET | `/browse/sources` | Sources (typed: `web`, `news_article`, `press_release`, `sec_filing`, `github`, `academic_paper`, `social_media`, `financial_filing`, `industry_report`, `procurement_announcement`, `job_posting`, `dev_community`, … — see `SOURCE_TYPES`). Publisher derived from host. |
 | GET | `/browse/sources/:id` | One source with everything citing it (claims + relationships). |
 | POST | `/browse/sources/backfill` | **Admin.** Fill empty `content_hash` + default `reliability` on existing rows (`?limit`, default 500). |
+| POST | `/browse/freshness/backfill` | **Admin.** Repair NULL research timestamps (`lastResearchedAt=createdAt`, kind-aware next deadline). |
 | GET | `/browse/criticality` | Heuristic bottleneck ranking (dependents×2 + customers + verified×3). |
 | GET | `/browse/events` | Public event feed (`?format=rss` default, or `json`). |
 
@@ -95,6 +98,7 @@ Two credential kinds exist:
 | POST | `/agents/summarize-backlog` | `{ limit }` → stage summaries for entities lacking them (nightly). |
 | POST | `/agents/extract` | `{ packet }` → standalone packet mapping, no proposal created. |
 | POST | `/agents/adjacency/reconcile` | **Admin.** Recompute stored AI Adjacency scores (`{limit}`, default 50); writes only on change, each as a change-event. |
+| POST | `/agents/criticality/reconcile` | **Admin.** Same for Criticality scores. |
 | POST | `/proposals/:id/verify` | Re-run verification on demand, returns the verdict (no publish). |
 | GET | `/agents/status` | Reports search provider + LLM config (no auth). |
 

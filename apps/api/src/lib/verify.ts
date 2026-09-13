@@ -366,7 +366,8 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
     // Confidence, PRD §22-lite — documented weights (sum 1.0):
     // 0.40 supported-claim share + 0.20 publisher diversity (hosts/4 capped)
     // + 0.10 source depth (any sources) + 0.20 mean source reliability prior
-    // + 0.10 recency (published <365d = 1, older = 0.3, undated = 0.5).
+    // + 0.10 recency (published <365d = 1, older = 0.3, undated = 0.5),
+    // minus up to 0.20 × refute rate (agreement between sources).
     const supportedFrac = claims.length ? supportedCount / claims.length : 0;
     const relScores = sources.map((s) => Number(s.reliability ?? 0.55)).filter((n) => Number.isFinite(n));
     const avgRel = relScores.length ? relScores.reduce((a, b) => a + b, 0) / relScores.length : 0.5;
@@ -380,15 +381,20 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
             return a + (nowMs - t < 365 * 86400000 ? 1 : 0.3);
           }, 0) / sources.length
         : 0;
-    const conf =
+    const refuteCount = stances.filter((t) => t.stance === "refutes").length;
+    const refuteRate = stances.length > 0 ? refuteCount / stances.length : 0;
+    const conf = Math.max(
+      0,
       Math.round(
         (0.4 * supportedFrac +
           0.2 * (Math.min(hosts.size, 4) / 4) +
           0.1 * (sources.length > 0 ? 1 : 0) +
           0.2 * avgRel +
-          0.1 * recency) *
+          0.1 * recency -
+          0.2 * refuteRate) *
           100,
-      ) / 100;
+      ) / 100,
+    );
     // Surgical jsonb_set (not whole-payload rewrite): the scan flow patches
     // payload.sources/announcement concurrently, and a read-modify-write here
     // would clobber it. These paths never overlap by construction. All params
@@ -448,8 +454,9 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
 // 3. announcement-sourced (announcement_watch research or press/news source),
 // 4. ≥2 independent publishers, 5. closure-clean (valid types/predicates,
 //    every rel/claim endpoint selected-or-already-in-DB, so no new stubs),
-// 6. zero recorded claim↔claim contradictions. Returns the receipt on
-//    publish, null otherwise. Never throws.
+// 6. zero recorded claim↔claim contradictions,
+// 7. proposal confidence ≥ 0.6 (§22 gate; human approve unaffected).
+// Returns the receipt on publish, null otherwise. Never throws.
 export async function tryAutoPublish(
   proposalId: string,
 ): Promise<{ at: string; reason: string } | null> {
@@ -459,6 +466,9 @@ export async function tryAutoPublish(
     const payload = (row.payload ?? {}) as any;
     if (payload?.verification?.verdict !== "verified") return null;
     if ((payload?.verification?.contradicts ?? []).length > 0) return null;
+    // Confidence gate (§22): auto-publish needs proposal confidence ≥ 0.6.
+    // Human approve is unaffected — reviewers can still publish anything.
+    if (Number(row.confidence ?? 0) < 0.6) return null;
     const srcs: any[] = payload.sources ?? [];
     const announced =
       row.researchType === "announcement_watch" ||

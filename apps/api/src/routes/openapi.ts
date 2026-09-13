@@ -149,6 +149,10 @@ const doc = {
     "/agents/extract": { post: { summary: "Standalone packet mapping (research tier)", security: [{ apiKey: [] }], responses: { "200": { description: "OK" } } } },
     "/agents/status": { get: { summary: "Provider/model config (public)", responses: { "200": { description: "OK" } } } },
     "/agents/adjacency/reconcile": { post: { summary: "Recompute stored adjacency scores (admin)", security: [{ apiKey: [] }, { bearer: [] }], responses: { "200": { description: "Checked + changed" } } } },
+    "/agents/criticality/reconcile": { post: { summary: "Recompute stored criticality scores (admin)", security: [{ apiKey: [] }, { bearer: [] }], responses: { "200": { description: "Checked + changed" } } } },
+    "/graph/{entityId}/impact": { get: { summary: "Removal simulation + criticality breakdown", parameters: [{ name: "entityId", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "OK" }, "404": { description: "Not found" } } } },
+    "/entities/{id}/evidence": { get: { summary: "Evidence breakdown (quality, independence, recency, agreement)", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "OK" }, "404": { description: "Not found" } } } },
+    "/browse/freshness/backfill": { post: { summary: "Repair NULL research timestamps (admin)", security: [{ apiKey: [] }, { bearer: [] }], responses: { "200": { description: "OK" } } } },
     "/ingestion/research": {
       post: {
         summary: "Submit raw research (propose tier)",

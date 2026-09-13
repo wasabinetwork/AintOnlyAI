@@ -171,6 +171,34 @@ quarterly. `GET /entities/:slug?explain=1` returns the full
 breakdown (components + weights + formula version) — the score is never a
 black box; the entity page has a "why?" toggle rendering it.
 
+## Criticality Score (§20)
+Calculated v1 (`apps/api/src/lib/criticality.ts`): "what happens if X
+disappears?" — `0.30·transitive-dependents/30 + 0.25·inverse-substitutes
+(COMPETES_WITH) + 0.20·category-concentration + 0.15·geo-concentration +
+0.10·uniqueness`, 0–100, stored + reconciled like adjacency (writes only on
+change, each a change-event). `GET /graph/:id/impact` runs the removal
+simulation (downstream with/without the node + sample paths).
+`switching_cost` / `lead_time_days` / `market_share_pct` are conventional
+`metrics.*` keys when evidenced. Screener sorts by it; entity pages show an
+"if X disappeared" card. Heuristic — labeled as such.
+
+## Freshness cadence (§21)
+`researchTier()` in `lib/freshness.ts`: critical infra (data_center /
+facility / energy_project, score≥60) daily; public companies (ticker) at
+least weekly; labs / universities at least monthly; papers / events /
+inactive / historical quarterly-or-less (365d low); else score tiers (≥60
+weekly / ≥40 monthly / else quarterly). Applied at every materialize write,
+stub creation, and the `/freshness/backfill` repair job. Monitor leads with
+overdue infra; SLA splits by tier. Entity payloads carry `overdue`.
+
+## Confidence (§22)
+Proposal confidence adds a refute-rate penalty (`−0.20 × refutes/stances`)
+and Tier-A auto-publish now requires `proposal.confidence ≥ 0.6` (human
+approve unaffected). `GET /entities/:id/evidence` is the breakdown view:
+sources by quality band, publisher independence, recency histogram, and
+per-claim asserted-vs-corroborated agreement joined from recent
+verifications. `GET /browse/queues` gained `conflicting_sources`.
+
 ## Invariant (§13)
 Agents propose; evidence supports; validation decides; the database publishes.
 No agent-reachable path writes canonical tables directly: summaries, releases,

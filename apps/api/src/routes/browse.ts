@@ -11,6 +11,7 @@ import {
   serializeEntity,
 } from "../lib/serialize";
 import { contentHashFor, reliabilityFor } from "../lib/sources";
+import { nextResearchDate } from "../lib/freshness";
 
 export const browseRouter = new Hono();
 
@@ -337,6 +338,38 @@ browseRouter.post("/sources/backfill", protect(), async (c) => {
   return c.json({ updated, remaining_hint: rows.length === limit ? "more remain, call again" : "done" });
 });
 
+// POST /api/v1/freshness/backfill (admin-only) — one-off timestamp repair:
+// rows with NULL last/next_research_at (seed/stub legacy) get
+// lastResearchedAt=createdAt and a kind-appropriate next deadline.
+browseRouter.post("/freshness/backfill", protect(), async (c) => {
+  const limit = Math.min(Number(c.req.query("limit") ?? 500), 2000);
+  const rows = await db
+    .select({ id: entities.id })
+    .from(entities)
+    .where(sql`${entities.lastResearchedAt} IS NULL OR ${entities.nextResearchAt} IS NULL`)
+    .limit(limit);
+  let updated = 0;
+  for (const r of rows) {
+    const [full] = await db.select().from(entities).where(eq(entities.id, r.id)).limit(1);
+    if (!full) continue;
+    await db
+      .update(entities)
+      .set({
+        lastResearchedAt: full.lastResearchedAt ?? full.createdAt,
+        nextResearchAt:
+          full.nextResearchAt ??
+          nextResearchDate(full.aiAdjacencyScore, {
+            type: full.type,
+            ticker: full.ticker,
+            status: full.status,
+          }),
+      })
+      .where(eq(entities.id, r.id));
+    updated++;
+  }
+  return c.json({ updated, remaining_hint: rows.length === limit ? "more remain, call again" : "done" });
+});
+
 // GET /api/v1/category-growth?window=30d — new entities per category inside
 // the window, fastest-growing first (PRD §38 homepage block).
 browseRouter.get("/category-growth", async (c) => {
@@ -530,11 +563,20 @@ browseRouter.get("/queues", async (c) => {
   const unverSample = await q(
     sql`SELECT c.id, LEFT(c.statement, 140) AS statement, c.subject_entity_id AS subject FROM claims c WHERE c.verified = false ORDER BY c.created_at DESC LIMIT ${sample}`,
   );
+  // Conflicting-evidence queue: pending proposals whose verification recorded
+  // claim↔claim contradictions — a reviewer must reconcile them.
+  const confCount = await q<{ count: string }>(
+    sql`SELECT COUNT(*)::int AS count FROM proposals WHERE status = 'pending' AND payload->'verification'->'contradicts' IS NOT NULL AND jsonb_array_length(payload->'verification'->'contradicts') > 0`,
+  );
+  const confSample = await q(
+    sql`SELECT id, agent_id, research_type FROM proposals WHERE status = 'pending' AND payload->'verification'->'contradicts' IS NOT NULL AND jsonb_array_length(payload->'verification'->'contradicts') > 0 ORDER BY created_at DESC LIMIT ${sample}`,
+  );
   return c.json({
     stale: { count: Number(staleCount[0]?.count ?? 0), sample: staleSample },
     low_confidence: { count: Number(lowCount[0]?.count ?? 0), sample: lowSample },
     orphans: { count: Number(orphanCount[0]?.count ?? 0), sample: orphanSample },
     unverified_claims: { count: Number(unverCount[0]?.count ?? 0), sample: unverSample },
+    conflicting_sources: { count: Number(confCount[0]?.count ?? 0), sample: confSample },
   });
 });
 
@@ -568,9 +610,18 @@ async function computeMetrics(period: number) {
     sql`SELECT COUNT(*)::int AS count FROM entities WHERE last_researched_at > NOW() - (${period}::int * INTERVAL '1 day')`,
   );
   // Tier-aware SLA freshness: share of entities meeting their next_research_at
-  // deadline (7/30/90d tiers by AI adjacency, same logic the monitor uses).
+  // deadline, split by cadence tier (daily infra / weekly / monthly /
+  // quarterly+). Tiers mirror researchTier() in lib/freshness.
   const sla = await one<{ meeting: string }>(
     sql`SELECT COUNT(*) FILTER (WHERE next_research_at > NOW())::int AS meeting FROM entities`,
+  );
+  const slaTiers = await one<{ daily: string; weekly: string; monthly: string; rest: string }>(
+    sql`SELECT
+      COUNT(*) FILTER (WHERE next_research_at > NOW() AND type IN ('data_center', 'facility', 'energy_project'))::int AS daily,
+      COUNT(*) FILTER (WHERE next_research_at > NOW() AND ticker IS NOT NULL AND ticker <> '' AND type NOT IN ('data_center', 'facility', 'energy_project'))::int AS weekly,
+      COUNT(*) FILTER (WHERE next_research_at > NOW() AND type IN ('research_lab', 'university'))::int AS monthly,
+      COUNT(*) FILTER (WHERE next_research_at > NOW() AND type NOT IN ('data_center', 'facility', 'energy_project', 'research_lab', 'university') AND (ticker IS NULL OR ticker = ''))::int AS rest
+      FROM entities`,
   );
   const clm = await one<{ total: string; sourced: string; verified: string; avg_conf: string }>(
     sql`SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE jsonb_array_length(source_ids) > 0)::int AS sourced, COUNT(*) FILTER (WHERE verified = true)::int AS verified, COALESCE(AVG(confidence), 0)::float AS avg_conf FROM claims`,
@@ -640,7 +691,16 @@ async function computeMetrics(period: number) {
       orphans,
     },
     freshness: { in_target: freshCount, pct: freshFrac },
-    freshness_sla: { meeting: slaMeeting, pct: slaFrac },
+    freshness_sla: {
+      meeting: slaMeeting,
+      pct: slaFrac,
+      by_tier: {
+        daily_infra: Number(slaTiers.daily),
+        weekly_public: Number(slaTiers.weekly),
+        monthly_labs: Number(slaTiers.monthly),
+        rest: Number(slaTiers.rest),
+      },
+    },
     evidence: {
       claims_pct: totalClaims ? Number(clm.sourced) / totalClaims : 0,
       claims_sourced: Number(clm.sourced),
@@ -687,7 +747,7 @@ async function computeMetrics(period: number) {
       researched: "entity has a non-empty description",
       relevant: "n/a (not separately tracked; categorized entities power discovery surfaces)",
       target_period: `last_researched_at within the last ${period} days (PRD leaves the period undefined)`,
-      freshness_sla: "share of entities meeting their next_research_at deadline (7/30/90d tiers by AI adjacency)",
+      freshness_sla: "share of entities meeting their next_research_at deadline (kind-aware tiers: daily infra, weekly public-co, monthly labs, quarterly+ rest; by_tier splits the meeting count)",
       verified_relationship: "edge approved via a verified proposal batch (stamped on materialize)",
     },
   };
@@ -739,6 +799,9 @@ export async function ensureSchemaColumns() {
   await guarded(sql`CREATE INDEX IF NOT EXISTS entities_name_trgm_idx ON entities USING GIN (name gin_trgm_ops)`);
   await guarded(sql`CREATE INDEX IF NOT EXISTS entities_desc_trgm_idx ON entities USING GIN (description gin_trgm_ops)`);
   await guarded(sql`CREATE INDEX IF NOT EXISTS entities_categories_gin_idx ON entities USING GIN (categories)`);
+  await db.execute(sql`
+    ALTER TABLE entities ADD COLUMN IF NOT EXISTS criticality_score INTEGER
+  `);
 }
 
 // Metric snapshots table: created on first write (same pattern as above).

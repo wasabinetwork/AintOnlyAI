@@ -28,6 +28,7 @@ export const load: PageLoad = async ({ url, fetch }) => {
       type: e.type,
       ticker: e.ticker ?? "",
       adjacency: e.ai_adjacency_score ?? null,
+      criticality: e.criticality_score ?? null,
       dependents: dep.get(e.id)?.dependents ?? 0,
       customers: dep.get(e.id)?.customers ?? 0,
     })),

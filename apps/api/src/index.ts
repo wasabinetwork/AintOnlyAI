@@ -4,7 +4,7 @@ import { cors } from "hono/cors";
 import { logger } from "hono/logger";
 import "dotenv/config";
 
-import { entitiesRouter, buildTypeRouter, graphHandler } from "./routes/entities";
+import { entitiesRouter, buildTypeRouter, graphHandler, impactHandler } from "./routes/entities";
 import { browseRouter } from "./routes/browse";
 import { ingestionRouter } from "./routes/ingestion";
 import { proposalsRouter, agentRunsRouter } from "./routes/proposals";
@@ -34,6 +34,7 @@ const v1 = new Hono();
 
 v1.route("/entities", entitiesRouter);
 v1.get("/graph/:entityId", graphHandler);
+v1.get("/graph/:entityId/impact", impactHandler);
 v1.route("/companies", buildTypeRouter("company"));
 v1.route("/projects", buildTypeRouter("project"));
 v1.route("/technologies", buildTypeRouter("technology"));

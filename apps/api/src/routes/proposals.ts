@@ -7,6 +7,8 @@ import { emitEvent } from "../lib/events";
 import { protect, agentAuth } from "../lib/auth";
 import { resolveSourceType, publisherOf, reliabilityFor, normalizeUrl, contentHashFor } from "../lib/sources";
 import { refreshAdjacency } from "../lib/adjacency";
+import { refreshCriticality } from "../lib/criticality";
+import { nextResearchDate } from "../lib/freshness";
 
 export { normalizeUrl, contentHashFor };
 import { ensureSchemaColumns } from "./browse";
@@ -26,16 +28,7 @@ import {
 const isStubRow = (row: { confidence: unknown; description: unknown; categories: unknown }) =>
   Number(row.confidence) < 0.6 &&
   !row.description &&
-  (!Array.isArray(row.categories) || row.categories.length === 0);
-
-// Research freshness: important entities get re-researched sooner.
-// Drives the monitor's stale queue (Phase 3 self-improving loop).
-// Thresholds track the CALCULATED v1 distribution (top ~90, median ~27):
-// weekly ≥60, monthly ≥40, else quarterly.
-function nextResearchDate(score: number | null | undefined): Date {
-  const days = score == null ? 30 : score >= 60 ? 7 : score >= 40 ? 30 : 90;
-  return new Date(Date.now() + days * 86400000);
-}
+    (!Array.isArray(row.categories) || row.categories.length === 0);
 
 export const proposalsRouter = new Hono();
 
@@ -155,7 +148,12 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
       ticker: e.ticker ?? null,
       lastVerifiedAt: verifiedBatch ? new Date() : undefined,
       lastResearchedAt: new Date(),
-      nextResearchAt: nextResearchDate(e.ai_adjacency_score ?? null),
+      nextResearchAt: nextResearchDate(e.ai_adjacency_score ?? null, {
+        type: e.type,
+        ticker: e.ticker ?? null,
+        status: e.status ?? "active",
+      }),
+      updatedAt: new Date(),
     };
     const [existing] = await db
       .select()
@@ -308,17 +306,23 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
             lastResearchedAt: new Date(),
             nextResearchAt: nextResearchDate(
               values.aiAdjacencyScore ?? existing.aiAdjacencyScore ?? null,
+              {
+                type: existing.type,
+                ticker: (values.ticker ?? existing.ticker) as string | null,
+                status: existing.status,
+              },
             ),
             metrics: mergedMetrics,
-            ...(verifiedBatch && !existing.lastVerifiedAt
-              ? { lastVerifiedAt: new Date() }
-              : {}),
+            updatedAt: new Date(),
+            // Re-verification re-stamps (not only the first stamp): the
+            // timestamp means "last confirmed", not "first confirmed".
+            ...(verifiedBatch ? { lastVerifiedAt: new Date() } : {}),
           })
           .where(eq(entities.id, existing.id));
-      } else if (verifiedBatch && !existing.lastVerifiedAt) {
+      } else if (verifiedBatch) {
         await db
           .update(entities)
-          .set({ lastVerifiedAt: new Date() })
+          .set({ lastVerifiedAt: new Date(), updatedAt: new Date() })
           .where(eq(entities.id, existing.id));
       }
       continue;
@@ -418,6 +422,9 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
         subcategories: [],
         tags: [],
         confidence: "0.4",
+        lastResearchedAt: new Date(),
+        nextResearchAt: nextResearchDate(null, { type: declared, status: "active" }),
+        updatedAt: new Date(),
       })
       .onConflictDoNothing();
     emitEvent("entity.created", id, { name: slug, stub: true, type: declared });
@@ -559,15 +566,15 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
       .where(eq(changeEvents.id, t.eventId));
   }
 
-  // 7. Adjacency recompute (spec §19): touched entities + new rel endpoints
-  // get their calculated score persisted (bounded; writes only on change).
+  // 7. Score recompute (§19 adjacency + §20 criticality): touched entities
+  // + new rel endpoints get calculated scores persisted (bounded; writes
+  // only on change, each a change-event).
   try {
-    await refreshAdjacency([
-      ...idBySlug.values(),
-      ...insertedRels.flatMap((r) => [r.subjectId, r.objectId]),
-    ]);
+    const touched = [...idBySlug.values(), ...insertedRels.flatMap((r) => [r.subjectId, r.objectId])];
+    await refreshAdjacency(touched);
+    await refreshCriticality(touched);
   } catch (e) {
-    console.error("[materialize] adjacency refresh failed:", e);
+    console.error("[materialize] score refresh failed:", e);
   }
 
   return {
