@@ -57,6 +57,36 @@ export function parseValidDate(v: unknown): Date | null {
 // and claims/sources carrying URLs (sources are created on the fly).
 export async function materialize(payload: any, opts?: { agentId?: string | null }) {
   await ensureSchemaColumns();
+  // Step 0. Summary proposals (entity_summary): merge staged metrics into the
+  // target row. This runs only on approve — the publish path — never on
+  // composition, so the §13 invariant holds.
+  if (payload?.summary_for_slug && payload?.metrics && typeof payload.metrics === "object") {
+    const [target] = await db
+      .select()
+      .from(entities)
+      .where(eq(entities.slug, payload.summary_for_slug))
+      .limit(1);
+    if (target) {
+      const merged = { ...((target.metrics ?? {}) as Record<string, unknown>) };
+      for (const [k, v] of Object.entries(payload.metrics)) {
+        if (v === undefined || v === null || v === "") continue;
+        if (JSON.stringify((merged as any)[k]) !== JSON.stringify(v)) {
+          await db
+            .insert(changeEvents)
+            .values({
+              entityId: target.id,
+              field: `metrics.${k}`,
+              oldValue: (merged as any)[k] ?? null,
+              newValue: v as any,
+              confidence: "0.8",
+            });
+        }
+        (merged as any)[k] = v;
+      }
+      await db.update(entities).set({ metrics: merged }).where(eq(entities.id, target.id));
+      await emitEvent("entity.updated", target.id, { summary_applied: true });
+    }
+  }
   const idBySlug = new Map<string, string>();
   const usedIds = new Set<string>();
   // Change-event ids created this run, keyed for source backfill once claim
@@ -244,12 +274,34 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
           if (eventId) touchedEvents.push({ eventId, slug });
           nextSubcategories = values.subcategories;
         }
+        // Tags union (enrichment path): new tags merge into existing ones,
+        // recorded as an event. Never removes curator tags.
+        let nextTags: string[] | undefined;
+        const rawTags = (values.tags ?? []) as unknown[];
+        const freshTags: string[] = [...new Set(rawTags.filter((t): t is string => typeof t === "string" && t.length > 0))];
+        const existingTagList = ((existing.tags ?? []) as unknown[]).filter(
+          (t): t is string => typeof t === "string",
+        );
+        const missingTags = freshTags.filter((t) => !existingTagList.includes(t));
+        if (missingTags.length > 0) {
+          nextTags = [...existingTagList, ...missingTags];
+          const eventId = await recordChange(
+            existing.id,
+            slug,
+            "tags",
+            existing.tags,
+            nextTags,
+            values.confidence,
+          );
+          if (eventId) touchedEvents.push({ eventId, slug });
+        }
         await db
           .update(entities)
           .set({
             description,
             ...(nextCategories ? { categories: nextCategories } : {}),
             ...(nextSubcategories ? { subcategories: nextSubcategories } : {}),
+            ...(nextTags ? { tags: nextTags } : {}),
             lastResearchedAt: new Date(),
             nextResearchAt: nextResearchDate(
               values.aiAdjacencyScore ?? existing.aiAdjacencyScore ?? null,
@@ -511,7 +563,10 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
   };
 }
 
-proposalsRouter.get("/", async (c) => {
+// Pending payloads are pre-publication work product: gated to agent/admin
+// keys (research tier), not public. Published/rejected rows stay visible to
+// key-holders too (status filter); anonymous callers get 401.
+proposalsRouter.get("/", agentAuth("research"), async (c) => {
   const status = c.req.query("status");
   const rows = await db
     .select()
@@ -521,7 +576,7 @@ proposalsRouter.get("/", async (c) => {
   return c.json({ count: rows.length, results: rows });
 });
 
-proposalsRouter.get("/:id", async (c) => {
+proposalsRouter.get("/:id", agentAuth("research"), async (c) => {
   const id = c.req.param("id");
   if (!id) return c.json({ error: "missing id" }, 400);
   const [row] = await db.select().from(proposals).where(eq(proposals.id, id)).limit(1);

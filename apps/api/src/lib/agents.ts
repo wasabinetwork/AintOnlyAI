@@ -38,6 +38,7 @@ interface ResearchPacket {
     country?: string;
     founded?: number | null;
     categories: string[];
+    tags?: string[];
     subcategories?: string[];
     ticker?: string | null;
     // Facility/site fields (PRD §46 announcement workflow). Asked only when
@@ -54,6 +55,10 @@ interface ResearchPacket {
     // Investor lens (PRD vision Q5): how this entity benefits from AI
     // infrastructure spending without necessarily being an AI company.
     ai_revenue_exposure?: string;
+    products?: string[];
+    markets_served?: string | null;
+    leadership?: { name: string; role: string }[];
+    financials?: { revenue?: string; funding_rounds?: string; investors?: string[] } | null;
   };
   relationships: {
     predicate: string;
@@ -156,9 +161,18 @@ export async function researchEntity(name: string): Promise<{
   const prompt = `Research the entity "${name}" for an AI-infrastructure knowledge graph.
 ${provider !== "none" ? `Use the sources below (prefer statements you can tie to a SOURCE URL).\n\n${context}${ownContext}${connContext}${knownContext}` : "Use your knowledge and provide plausible source URLs."}
 
+Answer these questions with sourced claims where the evidence exists — omit (do NOT invent) what the sources don't support:
+1. What does it do / what products does it make? (emit key products in "products")
+2. Who are its customers? (USES / USED_BY edges + claims)
+3. Who supplies it, and what technologies does it depend on? (SUPPLIES / DEPENDS_ON edges)
+4. What markets does it serve? (one line in "markets_served")
+5. Who leads it? (CEO/founders in "leadership"; only if sourced)
+6. Financials? ("financials": {revenue, funding_rounds, investors} — only if sourced, with source_urls)
+7. What facilities does it operate, and what RECENT developments (last 12 months) occurred? (facility fields + dated claims)
+
 Return JSON:
 {
-  "entity": { "name","type" (one of: ${TYPE_LIST}), "description", "website", "country", "founded" (number or null), "categories" (array of: ${CATEGORY_LIST}; prefer "cloud" over "data_centers" for hyperscalers/GPU clouds, never use legacy construction/logistics/cooling/materials for new rows), "subcategories" (array of sub-area slugs for the chosen categories, e.g. compute -> ["gpus"], data_centers -> ["hyperscale"]; free-form allowed ONLY under "emerging_technologies"), "ticker" (or null), plus ONLY for facility/data_center/energy_project/fab subjects: "site", "city", "coordinates", "capacity_mw" (number or null), "capacity_status" (announced|planned|operational or null), "construction_partners" (array), "power_suppliers" (array), "financing" ({amount, round, lenders}), plus for ANY subject "ai_revenue_exposure" (one line on how it benefits from AI infrastructure spending, or null) },
+  "entity": { "name","type" (one of: ${TYPE_LIST}), "description", "website", "country", "founded" (number or null), "categories" (array of: ${CATEGORY_LIST}; prefer "cloud" over "data_centers" for hyperscalers/GPU clouds, never use legacy construction/logistics/cooling/materials for new rows), "subcategories" (array of sub-area slugs for the chosen categories, e.g. compute -> ["gpus"], data_centers -> ["hyperscale"]; free-form allowed ONLY under "emerging_technologies"), "ticker" (or null), "products" (array of product names, if any), "markets_served" (one line or null), "leadership" (array of {name, role} sourced, or []), "financials" ({revenue, funding_rounds, investors} or null), plus ONLY for facility/data_center/energy_project/fab subjects: "site", "city", "coordinates", "capacity_mw" (number or null), "capacity_status" (announced|planned|operational or null), "construction_partners" (array), "power_suppliers" (array), "financing" ({amount, round, lenders}), plus for ANY subject "ai_revenue_exposure" (one line on how it benefits from AI infrastructure spending, or null) },
   "relationships": [ { "predicate" (SUPPLIES|USES|DEPENDS_ON|COMPETES_WITH|PARTNERS_WITH|OWNS|OPERATES|DEVELOPS|MANUFACTURES|INVESTS_IN|ACQUIRED|FUNDED_BY|ENABLES|USED_BY|CONSUMES), "target_name", "target_type" (one of: ${TYPE_LIST}), "confidence" (0-1) } ],
   Use CONSUMES whenever a data center, fab, or facility consumes electricity, power, water, or cooling from an energy/utility provider (e.g. "Equinix CONSUMES Constellation Energy"). Prefer CONSUMES over DEPENDS_ON for consumption flows.
   "claims": [ { "statement", "predicate" (optional, one of the predicates above), "target_name" (optional — the object ENTITY; omit when the object is a literal value), "object_text" (optional — literal object value like "100MW" when there is no target entity), "confidence" (0-1), "source_url", "source_title", "source_date" (publication date if known, or null), "valid_from"/"valid_to" (optional ISO dates bounding when the claim holds) } ],
@@ -227,9 +241,15 @@ export async function extractResearch(packet: ResearchPacket): Promise<Extractio
       "power_suppliers",
       "financing",
       "ai_revenue_exposure",
+      "products",
+      "markets_served",
+      "leadership",
+      "financials",
     ] as const) {
       const v = (e as any)[k];
-      if (v !== undefined && v !== null && v !== "") facilityMetrics[k] = v;
+      if (v === undefined || v === null || v === "") continue;
+      if (Array.isArray(v) && v.length === 0) continue;
+      facilityMetrics[k] = v;
     }
     const entities: any[] = [
       {
@@ -240,6 +260,7 @@ export async function extractResearch(packet: ResearchPacket): Promise<Extractio
         country: e.country ?? "",
         founded: e.founded ?? null,
         categories: e.categories ?? [],
+        tags: e.tags ?? [],
         subcategories: e.subcategories ?? [],
         ticker: e.ticker ?? null,
         slug: mainSlug,
@@ -308,6 +329,16 @@ export async function extractResearch(packet: ResearchPacket): Promise<Extractio
     const confs = [...entities, ...relationships, ...claims]
       .map((x) => Number(x.confidence ?? 0.5))
       .filter((n) => Number.isFinite(n));
+    // Spec-literal metrics[]: measured facts with units + provenance, derived
+    // from the packet's quantitative fields (capacity, financing, counts).
+    const facts: { name: string; value: unknown; unit?: string }[] = [];
+    const fm = facilityMetrics as Record<string, unknown>;
+    if (typeof fm.capacity_mw === "number") facts.push({ name: "capacity_mw", value: fm.capacity_mw, unit: "MW" });
+    if (fm.financing && typeof fm.financing === "object") {
+      for (const [k, v] of Object.entries(fm.financing as Record<string, unknown>)) {
+        if (v !== undefined && v !== null && v !== "") facts.push({ name: `financing.${k}`, value: v });
+      }
+    }
     const metrics = {
       entities: entities.length,
       relationships: relationships.length,
@@ -315,6 +346,7 @@ export async function extractResearch(packet: ResearchPacket): Promise<Extractio
       sources: srcList.length,
       byType,
       avgConfidence: confs.length ? confs.reduce((a, b) => a + b, 0) / confs.length : 0,
+      facts,
     };
     await db
       .update(agentRuns)
@@ -379,6 +411,105 @@ export interface CandidateEntity {
   name: string;
   type: string;
   reason: string;
+  evidence_urls?: string[];
+}
+
+// Enrichment agent (spec §12): fills tags, categories, products,
+// competitors, suppliers, technologies, geography, and financials for an
+// existing entity. Proposal-gated — approving merges tags/metrics/rels;
+// nothing writes in place.
+export async function runEnrich(
+  slug: string,
+): Promise<{ proposalId: string; entityName: string; runId: string }> {
+  const runId = randomUUID();
+  await db.insert(agentRuns).values({
+    id: runId,
+    agentId: "enrichment-agent",
+    type: "entity_enrichment",
+    status: "running",
+    metrics: { slug },
+  });
+  try {
+    const [entity] = await db
+      .select()
+      .from(entities)
+      .where(or(eq(entities.slug, slug), eq(entities.id, slug)))
+      .limit(1);
+    if (!entity) throw new Error("entity not found");
+    const [entityClaims, entityRels] = await Promise.all([
+      db.select().from(claims).where(eq(claims.subjectEntityId, entity.id)).limit(12),
+      db
+        .select()
+        .from(relationships)
+        .where(or(eq(relationships.subjectId, entity.id), eq(relationships.objectId, entity.id)))
+        .limit(15),
+    ]);
+    const hits = await webSearch(`${entity.name} competitors suppliers products funding geography`, 5, {
+      excludeDomains: DEFAULT_EXCLUDED_DOMAINS,
+    }).catch(() => []);
+    const ctx = hits.map((r, i) => `SOURCE ${i + 1} (${r.title} - ${r.url}):\n${r.content.slice(0, 800)}`).join("\n\n");
+    const prompt = `Enrich this knowledge-graph entity with structured metadata. Only assert what the sources support; omit the rest.
+Entity: ${entity.name} (${entity.type}) — ${entity.description}
+Existing categories: ${(entity.categories ?? []).join(", ")} | tags: ${(entity.tags ?? []).join(", ")}
+Verified claims: ${entityClaims.filter((c) => c.verified).map((c) => `- ${c.statement}`).join("\n") || "(none)"}
+Known relationships: ${entityRels.map((r) => `${r.subjectId} ${r.predicate} ${r.objectId}`).join("; ") || "(none)"}
+${ctx ? `Sources:\n${ctx}` : "(no live sources — use knowledge, keep confidence low)"}
+
+Return JSON in research-packet shape:
+{
+  "entity": { "name": "${entity.name.replace(/"/g, "")}", "type": "${entity.type}", "description": "${(entity.description ?? "").slice(0, 200).replace(/"/g, "")}", "categories": [additional canonical categories from: ${CATEGORY_LIST} — repeat existing ones too], "tags": [lowercase topic tags, e.g. "hyperscaler", "liquid-cooling"], "products": [product names], "markets_served": "...", "leadership": [{"name","role"}], "financials": {"revenue": "...", "funding_rounds": "...", "investors": [...]}, "supplier_names": ["..."], "technology_names": ["..."], "geography": ["countries/regions of operation"] },
+  "relationships": [ { "predicate": "COMPETES_WITH", "target_name": "<competitor>", "target_type": "company", "confidence": 0.6 } ],
+  "claims": [ { "statement": "<sourced enrichment fact>", "confidence": 0.6, "source_url": "<url>", "source_title": "<title>" } ]
+}`;
+    const packet = await chatJSON<ResearchPacket>({
+      model: defaultModel("research"),
+      role: "research",
+      messages: [
+        { role: "system", content: SYSTEM },
+        { role: "user", content: prompt },
+      ],
+    });
+    // Guard: never let enrichment narrow curated categories — union.
+    packet.entity.categories = [...new Set([...(entity.categories ?? []), ...(packet.entity.categories ?? [])])];
+    packet.entity.tags = [...new Set([...(entity.tags ?? []), ...(packet.entity.tags ?? [])])];
+    for (const k of ["supplier_names", "technology_names", "geography"] as const) {
+      const v = (packet.entity as any)[k];
+      if (v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0)) {
+        (packet.entity as any).metrics = { ...((packet.entity as any).metrics ?? {}), [k]: v };
+      }
+    }
+    const { entities: ents, relationships: rels, claims: clms, sources } = await extractResearch(packet);
+    // extractResearch maps packet.entity.metrics? No — facility fields only.
+    // Merge enrichment metrics explicitly.
+    const extraMetrics = (packet.entity as any).metrics ?? {};
+    if (Object.keys(extraMetrics).length > 0 && ents[0]) {
+      ents[0].metrics = { ...(ents[0].metrics ?? {}), ...extraMetrics };
+    }
+    const [row] = await db
+      .insert(proposals)
+      .values({
+        agentId: "enrichment-agent",
+        researchType: "entity_enrichment",
+        payload: { entity_hint: entity.name, entities: ents, relationships: rels, claims: clms, sources },
+        confidence: "0.7",
+        reviewTier: "B",
+      })
+      .returning({ id: proposals.id });
+    verifyProposal(row.id).catch((e) =>
+      console.error(`[verify] background verification failed for ${row.id}:`, e),
+    );
+    await db
+      .update(agentRuns)
+      .set({ status: "finished", finishedAt: new Date(), metrics: { proposal_id: row.id, entity: entity.slug } })
+      .where(eq(agentRuns.id, runId));
+    return { proposalId: row.id, entityName: entity.name, runId };
+  } catch (err) {
+    await db
+      .update(agentRuns)
+      .set({ status: "failed", finishedAt: new Date(), metrics: { slug, error: String(err) } })
+      .where(eq(agentRuns.id, runId));
+    throw err;
+  }
 }
 
 export async function runDiscovery(
@@ -393,8 +524,23 @@ export async function runDiscovery(
     metrics: { vertical },
   });
   try {
-    const prompt = `List 8-12 specific companies, labs, projects, facilities, funds, programs, people, standards, or investments that are part of the "${vertical}" layer of the AI industrial stack but are NOT typically thought of as "AI companies" (e.g. component suppliers, equipment makers, energy/fiber/cooling providers, fabs, data-center sites, infrastructure funds, government programs).
-Return JSON: { "candidates": [ { "name", "type" (one of: ${TYPE_LIST}), "reason" } ] }`;
+    // Grounded discovery: seed the LLM with live search + typed-connector
+    // evidence so candidates are verifiable, not model-known.
+    const [searchHits, conn] = await Promise.all([
+      webSearch(`${vertical} AI infrastructure suppliers companies facilities`, 5, {
+        excludeDomains: DEFAULT_EXCLUDED_DOMAINS,
+      }).catch(() => []),
+      fetchByType(vertical, 1).catch(() => ({ results: [], byConnector: {} })),
+    ]);
+    const groundCtx =
+      searchHits.length + conn.results.length > 0
+        ? `\n\nGROUNDING (prefer candidates appearing here; cite their URLs in evidence_urls):\n` +
+          searchHits.map((r) => `- ${r.title} (${r.url})`).join("\n") +
+          conn.results.map((r) => `\n- [${r.sourceType}] ${r.title} (${r.url})`).join("")
+        : "";
+    const prompt = `List 8-12 specific companies, labs, projects, facilities, funds, programs, people, standards, or investments that are part of the "${vertical}" layer of the AI industrial stack but are NOT typically thought of as "AI companies" (e.g. component suppliers, equipment makers, energy/fiber/cooling providers, fabs, data-center sites, infrastructure funds, government programs).${groundCtx}
+List ONLY entities you can tie to a verifiable public source (company site, filing, paper, repo, reputable press). Omit anything you cannot evidence.
+Return JSON: { "candidates": [ { "name", "type" (one of: ${TYPE_LIST}), "reason", "evidence_urls" (1-3 URLs backing this candidate) } ] }`;
     const data = await chatJSON<{ candidates: CandidateEntity[] }>({
       model: defaultModel("discovery"),
       role: "discovery",
@@ -404,12 +550,46 @@ Return JSON: { "candidates": [ { "name", "type" (one of: ${TYPE_LIST}), "reason"
       ],
     });
     const candidates = data.candidates ?? [];
+    // Persist as a discovery proposal (never ephemeral): candidates become
+    // stub entity rows on approve; ones already in the DB are flagged so the
+    // reviewer skips them. Verification runs in the background as usual.
+    const existingRows = await db.select({ slug: entities.slug, name: entities.name }).from(entities);
+    const existSlugs = new Set(existingRows.map((r) => r.slug));
+    const existNames = new Set(existingRows.map((r) => r.name.toLowerCase()));
+    const candEntities = candidates.map((cd) => {
+      const slug = slugify(cd.name);
+      return {
+        name: cd.name,
+        slug,
+        type: isEntityType(cd.type) ? cd.type : undefined,
+        description: cd.reason ?? "",
+        confidence: 0.5,
+        in_db: existSlugs.has(slug) || existNames.has(cd.name.toLowerCase()),
+      };
+    });
+    const candSources = [...new Set(candidates.flatMap((cd) => cd.evidence_urls ?? []))]
+      .filter((u) => typeof u === "string" && u.startsWith("http"))
+      .slice(0, 30)
+      .map((u) => ({ url: u, title: "", type: classifySource(u) }));
+    const [propRow] = await db
+      .insert(proposals)
+      .values({
+        agentId: "discovery-agent",
+        researchType: "vertical_discovery",
+        payload: { vertical, entities: candEntities, relationships: [], claims: [], sources: candSources },
+        confidence: "0.6",
+        reviewTier: "B",
+      })
+      .returning({ id: proposals.id });
+    verifyProposal(propRow.id).catch((e) =>
+      console.error(`[verify] background verification failed for ${propRow.id}:`, e),
+    );
     await db
       .update(agentRuns)
       .set({
         status: "finished",
         finishedAt: new Date(),
-        metrics: { vertical, count: candidates.length },
+        metrics: { vertical, count: candidates.length, proposal_id: propRow.id },
       })
       .where(eq(agentRuns.id, runId));
     return { candidates, runId };

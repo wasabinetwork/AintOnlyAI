@@ -13,9 +13,16 @@ jobs:
   announcements:
     runs-on: ubuntu-latest
     steps:
-      - name: Scan announcements (weekly x3)
+      # Rotating trigger: week number selects which monitoring trigger kind
+      # this Monday covers (facility → funding → acquisition → …), so all 9
+      # trigger kinds get covered roughly every 9 weeks.
+      - name: Scan announcements (weekly x3, rotating trigger)
         run: |
+          TRIGGERS="facility funding acquisition partnership product_launch earnings leadership publication regulatory"
+          IDX=$(( $(date +%V) % 9 ))
+          TRIGGER=$(echo $TRIGGERS | cut -d' ' -f$((IDX + 1)))
+          echo "trigger=$TRIGGER"
           curl -f --max-time 2400 -X POST "https://api.aintonlyai.world/api/v1/agents/announcements/scan" \
             -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
             -H "content-type: application/json" \
-            -d '{"limit":3}'
+            -d "{\"limit\":3,\"trigger\":\"$TRIGGER\"}"

@@ -1,7 +1,7 @@
 import { randomUUID } from "crypto";
 import { eq, or } from "drizzle-orm";
 import { db } from "../db";
-import { entities, relationships, claims, agentRuns } from "../db/schema";
+import { entities, relationships, claims, proposals, agentRuns } from "../db/schema";
 import { chatJSON, defaultModel } from "./llm";
 
 export interface EntitySummary {
@@ -11,8 +11,9 @@ export interface EntitySummary {
 
 // Summaries generator (PRD §17): LLM-composed "What They Do" + "Why It
 // Matters" from the entity's own description, verified claims, and 1-hop
-// graph neighbors. Stored into metrics (no migration) and rendered on the
-// entity page with the templated fallback.
+// graph neighbors. PURE composer — it never writes the canonical DB. Call
+// queueSummaryProposal to stage the result as a pending `entity_summary`
+// proposal; approving applies the metrics (see materialize step 0).
 export async function summarizeEntity(slug: string): Promise<EntitySummary & { runId: string }> {
   const runId = randomUUID();
   await db.insert(agentRuns).values({
@@ -73,10 +74,6 @@ export async function summarizeEntity(slug: string): Promise<EntitySummary & { r
         },
       ],
     });
-    const metrics = { ...((entity.metrics ?? {}) as Record<string, unknown>) };
-    if (summary.what_they_do) metrics.what_they_do = summary.what_they_do;
-    if (summary.why_matters) metrics.why_matters = summary.why_matters;
-    await db.update(entities).set({ metrics }).where(eq(entities.id, entity.id));
     await db
       .update(agentRuns)
       .set({ status: "finished", finishedAt: new Date(), metrics: { slug, entity: entity.id } })
@@ -89,4 +86,33 @@ export async function summarizeEntity(slug: string): Promise<EntitySummary & { r
       .where(eq(agentRuns.id, runId));
     throw err;
   }
+}
+
+// Proposal-gated summaries (§13 invariant: agents propose, never mutate).
+// Stages the composed summary as a pending proposal; human approve (or
+// Tier-A... no — summaries are always human-approved) writes metrics.
+export async function queueSummaryProposal(
+  slug: string,
+): Promise<{ proposalId: string; entityName: string; runId: string }> {
+  const summary = await summarizeEntity(slug);
+  const [entity] = await db
+    .select({ id: entities.id, name: entities.name, slug: entities.slug })
+    .from(entities)
+    .where(or(eq(entities.slug, slug), eq(entities.id, slug)))
+    .limit(1);
+  if (!entity) throw new Error("entity not found");
+  const metrics: Record<string, unknown> = {};
+  if (summary.what_they_do) metrics.what_they_do = summary.what_they_do;
+  if (summary.why_matters) metrics.why_matters = summary.why_matters;
+  const [row] = await db
+    .insert(proposals)
+    .values({
+      agentId: "summarization-agent",
+      researchType: "entity_summary",
+      payload: { summary_for_slug: entity.slug, entity_id: entity.id, entity_name: entity.name, metrics },
+      confidence: "0.8",
+      reviewTier: "B",
+    })
+    .returning({ id: proposals.id });
+  return { proposalId: row.id, entityName: entity.name, runId: summary.runId };
 }

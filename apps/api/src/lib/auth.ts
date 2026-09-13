@@ -5,15 +5,18 @@ import { eq } from "drizzle-orm";
 import { db } from "../db";
 import { apiKeys } from "../db/schema";
 
-// Simple API-key gate for admin-only mutation routes. If ADMIN_API_KEY is not
-// set, the gate is open (local dev convenience). In production always set
-// ADMIN_API_KEY.
+// Simple API-key gate for admin-only mutation routes. Fail-closed: the gate
+// is open ONLY when ALLOW_OPEN_GATE=1 is explicitly set (local dev). In every
+// other configuration without ADMIN_API_KEY, admin routes 401.
 export function protect() {
   return createMiddleware(async (c: Context, next) => {
     const required = process.env.ADMIN_API_KEY;
     if (!required) {
-      await next();
-      return;
+      if (process.env.ALLOW_OPEN_GATE === "1") {
+        await next();
+        return;
+      }
+      return c.json({ error: "unauthorized: ADMIN_API_KEY not configured" }, 401);
     }
     const headerKey =
       c.req.header("x-api-key") ||
@@ -50,8 +53,11 @@ async function resolveKey(c: Context): Promise<KeyContext | null> {
   const headerKey = getApiKey(c);
   const required = process.env.ADMIN_API_KEY;
   if (!required && !headerKey) {
-    // Local dev convenience: open gate behaves as admin.
-    return { keyId: "local-dev", name: "local-dev", permissions: ["admin"] };
+    // Local dev convenience only when explicitly opened.
+    if (process.env.ALLOW_OPEN_GATE === "1") {
+      return { keyId: "local-dev", name: "local-dev", permissions: ["admin"] };
+    }
+    return null;
   }
   if (headerKey && required && headerKey === required) {
     return { keyId: "admin", name: "admin", permissions: ["admin"] };

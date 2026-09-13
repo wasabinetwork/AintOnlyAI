@@ -64,11 +64,15 @@ Two credential kinds exist:
 | Method | Path | Notes |
 |--------|------|-------|
 | POST | `/agents/research` | `{ name }` → runs Research agent, returns `proposalId`. |
-| POST | `/agents/discover` | `{ vertical }` → candidate entities for a layer (+ `runId`). |
+| POST | `/agents/discover` | `{ vertical }` → grounded candidates persisted as a `vertical_discovery` proposal (+ `runId`). |
+| POST | `/agents/enrich` | `{ slug }` → enrichment (tags/products/competitors/suppliers/tech/geo/financials) as pending proposal. |
+| POST | `/agents/enrich-backlog` | `{ limit }` → enrich tag-less entities (weekly). |
 | POST | `/agents/monitor` | `{ limit }` (default 4, max 10) → researches stalest entities; nightly via schedule. |
-| POST | `/agents/announcements/scan` | `{ limit }` (default 3, max 5) → news-driven proposals; weekly via schedule. |
-| POST | `/agents/summarize` | `{ slug }` → LLM What-They-Do / Why-It-Matters summaries into entity `metrics`. |
-| POST | `/agents/summarize-backlog` | `{ limit }` → summarize researched entities lacking summaries (nightly). |
+| POST | `/agents/announcements/scan` | `{ limit, trigger }` → news-driven proposals per trigger kind; weekly via schedule (rotating). |
+| POST | `/agents/releases/scan` | `{ limit }` → unseen GitHub tags as `release_watch` proposals; hourly via schedule. |
+| GET | `/agents/triggers` | Monitoring trigger kinds. |
+| POST | `/agents/summarize` | `{ slug }` → summary staged as pending `entity_summary` proposal (`202`); approve writes `metrics`. |
+| POST | `/agents/summarize-backlog` | `{ limit }` → stage summaries for entities lacking them (nightly). |
 | POST | `/agents/extract` | `{ packet }` → standalone packet mapping, no proposal created. |
 | POST | `/proposals/:id/verify` | Re-run verification on demand, returns the verdict (no publish). |
 | GET | `/agents/status` | Reports search provider + LLM config (no auth). |

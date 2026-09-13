@@ -11,15 +11,21 @@ jobs:
   monitor:
     runs-on: ubuntu-latest
     steps:
-      - name: Trigger monitor (nightly x4)
+      - name: Trigger monitor (nightly x10)
         run: |
           curl -f --max-time 2400 -X POST "https://api.aintonlyai.world/api/v1/agents/monitor" \
             -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
             -H "content-type: application/json" \
             -d '{"limit":10}'
-      - name: Summaries backlog (What-They-Do / Why-It-Matters)
+      - name: Summaries backlog (What-They-Do / Why-It-Matters → proposals)
         run: |
           curl -f --max-time 1800 -X POST "https://api.aintonlyai.world/api/v1/agents/summarize-backlog" \
+            -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
+            -H "content-type: application/json" \
+            -d '{"limit":5}'
+      - name: Enrichment backlog (tags/products/competitors → proposals)
+        run: |
+          curl -f --max-time 1800 -X POST "https://api.aintonlyai.world/api/v1/agents/enrich-backlog" \
             -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
             -H "content-type: application/json" \
             -d '{"limit":5}'

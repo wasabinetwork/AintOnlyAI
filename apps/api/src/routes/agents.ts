@@ -5,9 +5,9 @@ import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { entities } from "../db/schema";
 import { agentAuth } from "../lib/auth";
-import { runResearch, runDiscovery, extractResearch } from "../lib/agents";
-import { scanAnnouncements } from "../lib/announce";
-import { summarizeEntity } from "../lib/summarize";
+import { runResearch, runDiscovery, runEnrich, extractResearch } from "../lib/agents";
+import { scanAnnouncements, scanReleases, TRIGGER_QUERIES } from "../lib/announce";
+import { queueSummaryProposal } from "../lib/summarize";
 import { searchProvider } from "../lib/search";
 
 export const agentsRouter = new Hono();
@@ -78,14 +78,17 @@ agentsRouter.post("/monitor", agentAuth("research"), async (c) => {
 });
 
 // Announcement scan (PRD §46 step 1): fresh infra announcements → pending
-// proposals. Bounded per call; publishing stays gated (except the narrow
-// Tier-A auto-publish rule, which only fires for verified multi-source
-// announcement proposals).
+// proposals. `trigger` pins a monitoring trigger kind (facility, funding,
+// acquisition, partnership, product_launch, earnings, leadership,
+// publication, regulatory); omit to use facility. Bounded per call;
+// publishing stays gated (except the narrow Tier-A auto-publish rule, which
+// only fires for verified multi-source announcement proposals).
 agentsRouter.post("/announcements/scan", agentAuth("research"), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const limit = Math.min(Math.max(Number(body.limit ?? 3) || 3, 1), 5);
+  const trigger = typeof body.trigger === "string" ? body.trigger : "facility";
   try {
-    const result = await scanAnnouncements(limit);
+    const result = await scanAnnouncements(limit, trigger);
     return c.json({ ...result, status: "scan_complete" }, 200);
   } catch (err) {
     return c.json({ error: "scan_failed", detail: String(err) }, 500);
@@ -93,8 +96,8 @@ agentsRouter.post("/announcements/scan", agentAuth("research"), async (c) => {
 });
 
 // Entity summaries (PRD §17): composes What-They-Do / Why-It-Matters from the
-// entity's verified claims + graph neighbors. Stored into metrics, rendered
-// on the entity page with the templated fallback.
+// entity's verified claims + graph neighbors. Proposal-gated (§13): stages a
+// pending `entity_summary` proposal; approving writes metrics. Never mutates.
 agentsRouter.post(
   "/summarize",
   agentAuth("research"),
@@ -102,13 +105,57 @@ agentsRouter.post(
   async (c) => {
     try {
       const { slug } = c.req.valid("json");
-      const result = await summarizeEntity(slug);
-      return c.json({ ...result, status: "summarized" }, 200);
+      const result = await queueSummaryProposal(slug);
+      return c.json({ ...result, status: "proposal_created" }, 202);
     } catch (err) {
       return c.json({ error: "summarize_failed", detail: String(err) }, 500);
     }
   },
 );
+
+// Enrichment agent (spec §12): tags/products/competitors/suppliers/
+// technologies/geography/financials for an existing entity → pending
+// proposal. Merges on approve; never writes in place.
+agentsRouter.post(
+  "/enrich",
+  agentAuth("research"),
+  zValidator("json", z.object({ slug: z.string().min(1) })),
+  async (c) => {
+    try {
+      const { slug } = c.req.valid("json");
+      const result = await runEnrich(slug);
+      return c.json({ ...result, status: "proposal_created" }, 202);
+    } catch (err) {
+      return c.json({ error: "enrich_failed", detail: String(err) }, 500);
+    }
+  },
+);
+
+// Enrichment backlog: enrich researched entities lacking tags (bounded).
+// Runs weekly; every result is a pending proposal for human review.
+agentsRouter.post("/enrich-backlog", agentAuth("research"), async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const limit = Math.min(Math.max(Number(body.limit ?? 5) || 5, 1), 10);
+  const rows = await db
+    .select({ slug: entities.slug })
+    .from(entities)
+    .where(
+      sql`description <> '' AND (tags IS NULL OR tags = '[]'::jsonb)`,
+    )
+    .orderBy(sql`next_research_at ASC NULLS FIRST`)
+    .limit(limit);
+  const enriched: { slug: string; proposalId?: string }[] = [];
+  const failures: { slug: string; error: string }[] = [];
+  for (const r of rows) {
+    try {
+      const q = await runEnrich(r.slug);
+      enriched.push({ slug: r.slug, proposalId: q.proposalId });
+    } catch (err) {
+      failures.push({ slug: r.slug, error: String(err).slice(0, 200) });
+    }
+  }
+  return c.json({ count: enriched.length, enriched, failures }, 200);
+});
 
 // Standalone Extraction (PRD stage): map a research packet to slug-keyed
 // entities/relationships/claims/sources without creating a proposal.
@@ -140,17 +187,34 @@ agentsRouter.post("/summarize-backlog", agentAuth("research"), async (c) => {
     )
     .orderBy(sql`next_research_at ASC NULLS FIRST`)
     .limit(limit);
-  const summarized: { slug: string }[] = [];
+  const summarized: { slug: string; proposalId?: string }[] = [];
   const failures: { slug: string; error: string }[] = [];
   for (const r of rows) {
     try {
-      await summarizeEntity(r.slug);
-      summarized.push({ slug: r.slug });
+      const q = await queueSummaryProposal(r.slug);
+      summarized.push({ slug: r.slug, proposalId: q.proposalId });
     } catch (err) {
       failures.push({ slug: r.slug, error: String(err).slice(0, 200) });
     }
   }
   return c.json({ count: summarized.length, summarized, failures }, 200);
+});
+
+// GitHub release watch: unseen tags on tracked repos → pending
+// `release_watch` proposals. Bounded per call.
+agentsRouter.post("/releases/scan", agentAuth("research"), async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const limit = Math.min(Math.max(Number(body.limit ?? 5) || 5, 1), 10);
+  try {
+    const result = await scanReleases(limit);
+    return c.json({ ...result, status: "scan_complete" }, 200);
+  } catch (err) {
+    return c.json({ error: "scan_failed", detail: String(err) }, 500);
+  }
+});
+
+agentsRouter.get("/triggers", (c) => {
+  return c.json({ triggers: Object.keys(TRIGGER_QUERIES) });
 });
 
 agentsRouter.get("/status", (c) => {

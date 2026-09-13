@@ -95,8 +95,10 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
       detail: `${badTypes} invalid types, ${badPreds} invalid predicates`,
     });
 
-    // 4. Overlap with the existing graph (informational: enrichment path
-    //    updates stubs, duplicates otherwise need reviewer eyes).
+    // 4. Overlap with the existing graph: exact matches are enrichment
+    // targets (fine), but NEAR-duplicates (substring containment or high
+    // token overlap on distinct slugs) fail the check — the reviewer should
+    // merge first, not publish a fork. Scored, no LLM needed.
     const existing = await db
       .select({ slug: entities.slug, name: entities.name })
       .from(entities);
@@ -108,13 +110,41 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
         return existSlugs.has(s) || existNames.has((e.name ?? "").toLowerCase());
       })
       .map((e) => e.slug ?? e.name);
+    const tok = (s: string) =>
+      new Set(s.toLowerCase().replace(/[^a-z0-9]+/g, " ").split(" ").filter((w) => w.length >= 3));
+    const nearDupes: string[] = [];
+    for (const e of ents) {
+      const name = (e.name ?? "").toLowerCase();
+      if (name.length < 5) continue;
+      for (const r of existing) {
+        const rn = r.name.toLowerCase();
+        if (rn.length < 5 || r.slug === (e.slug ?? slugify(e.name ?? ""))) continue;
+        const contains = rn.includes(name) || name.includes(rn);
+        const a = tok(name);
+        const b = tok(rn);
+        const inter = [...a].filter((w) => b.has(w)).length;
+        const overlap = inter / Math.max(1, Math.min(a.size, b.size));
+        if (contains || overlap >= 0.6) {
+          nearDupes.push(`${e.slug ?? e.name} ~ ${r.slug}`);
+          break;
+        }
+      }
+      if (nearDupes.length >= 8) break;
+    }
     checks.push({
       name: "duplicates",
-      pass: true,
+      pass: nearDupes.length === 0,
       detail: dupes.length
         ? `overlaps existing graph: ${dupes.slice(0, 8).join(", ")}${dupes.length > 8 ? "…" : ""}`
         : "no overlaps with graph",
     });
+    if (nearDupes.length > 0) {
+      checks.push({
+        name: "near_dupe_warning",
+        pass: false,
+        detail: `possible forks: ${nearDupes.join("; ")} — merge before publishing`,
+      });
+    }
 
     // 5. LLM judgment: is each claim actually backed by its cited sources?
     // The judge reads EXTRACTED page content (query-focused chunks), not just
@@ -123,6 +153,7 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
     const supported: boolean[] = claims.map(() => false);
     let stances: { i: number; source_url: string; stance: string; reason: string }[] = [];
     let contradicts: { i: number; j: number; reason: string }[] = [];
+    let evidencePool = "";
     if (claims.length > 0) {
       const items = claims.slice(0, 25).map((c, i) => ({
         i,
@@ -133,6 +164,7 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
         .slice(0, 12)
         .map((s, i) => `S${i + 1}: ${s.title ?? ""} ${s.url ?? ""}`)
         .join("\n");
+      evidencePool = srcCtx;
       try {
         const citedUrls = items
           .slice(0, 6)
@@ -149,6 +181,7 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
           srcCtx =
             `EXTRACTED EVIDENCE (quote this when judging):\n` +
             extracted.map((x) => `EVIDENCE (${x.url}):\n${x.content}`).join("\n\n");
+          evidencePool = srcCtx;
         }
       } catch {
         // extraction is advisory; title context above still applies
@@ -216,18 +249,89 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
       checks.push({ name: "claim_support", pass: true, detail: "no claims to judge" });
     }
 
+    // 6. Staleness: a claim fails when ALL its dated sources are older than
+    // 730 days. Undated sources are unknown, not stale — they don't fail.
+    {
+      const nowMs = Date.now();
+      const staleIdx: number[] = [];
+      claims.forEach((c, i) => {
+        const urls = (c.source_urls ?? c.source_ids ?? []) as string[];
+        const srcs = sources.filter((s) => urls.includes(s.url ?? "") || urls.includes(s.id ?? ""));
+        const dated = srcs
+          .map((s) => new Date(s.published_at ?? "").getTime())
+          .filter((t) => !Number.isNaN(t));
+        if (srcs.length > 0 && dated.length > 0 && dated.every((t) => nowMs - t > 730 * 86400000)) {
+          staleIdx.push(i);
+        }
+      });
+      checks.push({
+        name: "staleness",
+        pass: staleIdx.length === 0,
+        detail:
+          staleIdx.length === 0
+            ? "no claims rest solely on >2y-old evidence"
+            : `stale claims: ${staleIdx.map((i) => `#${i}`).join(", ")}`,
+      });
+    }
+
+    // 7. Relationship plausibility: no self-loops, no exact-duplicate edges
+    // in the same payload. (Predicate spelling is covered by schema_valid.)
+    {
+      const seen = new Set<string>();
+      const bad: string[] = [];
+      rels.forEach((r, i) => {
+        const s = r.subject_slug ?? r.subject_id;
+        const o = r.object_slug ?? r.object_id;
+        if (s && o && s === o) bad.push(`#${i} self-loop ${r.predicate}`);
+        const key = `${s}|${r.predicate}|${o}`;
+        if (s && o && r.predicate) {
+          if (seen.has(key)) bad.push(`#${i} duplicate edge`);
+          seen.add(key);
+        }
+      });
+      checks.push({
+        name: "rel_plausibility",
+        pass: bad.length === 0,
+        detail: bad.length === 0 ? "no self-loops or duplicate edges" : bad.slice(0, 6).join("; "),
+      });
+    }
+
+    // 8. Hallucination tripwire (deterministic): every claim must share at
+    // least 2 significant words with the pooled evidence (titles/URLs plus
+    // extracted chunks). Catches entities/numbers invented out of source.
+    // Approximate — the LLM judge stays authoritative; this only fails the
+    // egregious cases.
+    {
+      const STOP = new Set(
+        "the,a,an,and,or,of,to,in,on,for,with,by,from,as,at,is,are,was,were,be,been,has,have,had,its,it,this,that,these,those,which,who,will,would,can,could,should,than,then,also,into,over,under,more,most,new,announced,said,ceo,inc,corp,company".split(","),
+      );
+      const pool = evidencePool.toLowerCase();
+      const suspect: number[] = [];
+      claims.forEach((c, i) => {
+        const words = [...new Set(String(c.statement ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").split(" ").filter((w) => w.length > 4 && !STOP.has(w)))];
+        if (words.length === 0) return;
+        const hits = words.filter((w) => pool.includes(w)).length;
+        if (hits < 2 && hits / words.length < 0.3) suspect.push(i);
+      });
+      checks.push({
+        name: "hallucination_screen",
+        pass: suspect.length === 0,
+        detail:
+          suspect.length === 0
+            ? "all claims share vocabulary with cited evidence"
+            : `claims with no evidence vocabulary: ${suspect.map((i) => `#${i}`).join(", ")}`,
+      });
+    }
+
     // Verdict: rejected only when there is nothing verifiable at all;
-    // verified requires clean schema + full claim support + zero conflicts.
+    // verified requires EVERY check to pass (sources, diversity, schema,
+    // duplicates, support, conflicts, staleness, rel-plausibility,
+    // hallucination screen). Anything failing → human review.
     const supportedCount = supported.filter(Boolean).length;
     let verdict: VerifyVerdict;
     if (claims.length > 0 && supportedCount === 0 && sources.length === 0) {
       verdict = "rejected";
-    } else if (
-      checks.find((c) => c.name === "sources")?.pass &&
-      checks.find((c) => c.name === "schema_valid")?.pass &&
-      checks.find((c) => c.name === "claim_support")?.pass &&
-      contradicts.length === 0
-    ) {
+    } else if (checks.length > 0 && checks.every((c) => c.pass)) {
       verdict = "verified";
     } else {
       verdict = "needs_review";
@@ -252,9 +356,10 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
       ranAt: new Date().toISOString(),
       runId,
     };
-    // Confidence, PRD §22-lite: supported share × diversity × depth × source
-    // reliability × recency. Reliability = mean source reliability prior;
-    // recency = share of sources published within 365 days (undated = 0.5).
+    // Confidence, PRD §22-lite — documented weights (sum 1.0):
+    // 0.40 supported-claim share + 0.20 publisher diversity (hosts/4 capped)
+    // + 0.10 source depth (any sources) + 0.20 mean source reliability prior
+    // + 0.10 recency (published <365d = 1, older = 0.3, undated = 0.5).
     const supportedFrac = claims.length ? supportedCount / claims.length : 0;
     const relScores = sources.map((s) => Number(s.reliability ?? 0.55)).filter((n) => Number.isFinite(n));
     const avgRel = relScores.length ? relScores.reduce((a, b) => a + b, 0) / relScores.length : 0.5;

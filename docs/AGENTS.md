@@ -16,7 +16,10 @@ Discovery ──▶ Research ──▶ Extraction ──▶ Verification
   asks the LLM for specific companies/labs/projects in that layer — deliberately
   ones NOT typically thought of as AI companies (component suppliers, equipment
   makers, energy/fiber/cooling providers, fabs, data-center sites), per the seed
-  philosophy (PRD §44). Runs are persisted (`discovery-agent` /
+  philosophy (PRD §44). Grounded: live web search + typed-connector evidence
+  feeds the prompt, candidates must carry `evidence_urls`, and results persist
+  as a `vertical_discovery` proposal (candidates become stubs on approve;
+  in-DB ones flagged). Runs are persisted (`discovery-agent` /
   `vertical_discovery`) with a returned `runId`. Canonical taxonomy is the
   extensible `TAXONOMY` map in `@aintonlyai/shared` (top-level categories with
   sub-area vocab; `emerging_technologies` is open-vocabulary; legacy values
@@ -97,18 +100,34 @@ Pre-typed results flow through extraction with provenance intact.
 - `POST /api/v1/agents/discover { vertical }` → candidate list (+ `runId`).
 - `POST /api/v1/agents/monitor { limit }` → researches the stalest entities
   (bounded, default 4, max 10); each result is a pending proposal.
-- `POST /api/v1/agents/announcements/scan { limit }` → time-boxed news scan
-  for fresh infrastructure announcements (bounded, default 3, max 5); NER
-  extraction, URL dedupe, then the standard chain per item; announcement
-  attached as a `news_article` source. Weekly via `announcements.yml`.
+- `POST /api/v1/agents/announcements/scan { limit, trigger }` → time-boxed
+  news scan for fresh infrastructure announcements (bounded, default 3, max 5);
+  `trigger` pins a monitoring kind (facility, funding, acquisition,
+  partnership, product_launch, earnings, leadership, publication, regulatory —
+  see `GET /agents/triggers`). Extended NER (company/facility/capacity/
+  amount/counterparty/event), URL dedupe against canonical sources AND pending
+  payloads, then the standard chain per item; announcement staged as a
+  `news_article` source in the pending payload (never inserted directly).
+  Weekly via `announcements.yml` with a rotating trigger.
+- `POST /api/v1/agents/releases/scan { limit }` → GitHub release watch:
+  unseen tags on tracked `github_repository` entities become pending
+  `release_watch` proposals. Hourly via `triggers.yml`.
+- `POST /api/v1/agents/enrich { slug }` → enrichment agent (tags, products,
+  competitors, suppliers, technologies, geography, financials) as a pending
+  `entity_enrichment` proposal; approve merges tags/metrics/rels.
+- `POST /api/v1/agents/enrich-backlog { limit }` → enrich tag-less entities
+  (weekly via `monitor.yml`).
 - `GET  /api/v1/browse/queues` → research queues (`stale`, `low_confidence`,
   `orphans`, `unverified_claims`) with counts + samples.
 - `GET  /api/v1/browse/change-events` → field-level change history.
 - `POST /api/v1/agents/summarize { slug }` → LLM What-They-Do / Why-It-Matters
-  summary stored into entity `metrics`, rendered on the entity page.
+  summary staged as a pending `entity_summary` proposal (`202`); approving
+  writes entity `metrics` (proposal-gated — never direct). Rendered on the
+  entity page.
 - `POST /api/v1/agents/extract { packet }` → standalone packet mapping
   (no proposal created). `POST /api/v1/proposals/:id/verify` → re-run
   verification on demand, returns the verdict.
+- `GET  /api/v1/agents/triggers` → monitoring trigger kinds.
 - `GET  /api/v1/agents/status` → current provider/model config.
 
 ## External-agent quickstart
@@ -129,13 +148,24 @@ when exhausted); unknown keys get `401`, wrong tier `403`.
 
 ## Nightly loop
 `.gitea/workflows/monitor.yml` runs at 02:00 UTC daily: it calls
-`POST /api/v1/agents/monitor {"limit":4}` (authenticated with the
-`ADMIN_API_KEY` repo secret). Every monitored entity goes through the full
+`POST /api/v1/agents/monitor {"limit":10}` (authenticated with the
+`ADMIN_API_KEY` repo secret), then the summarize backlog (`{"limit":5}`),
+the enrich backlog (`{"limit":5}`), a metrics snapshot, and the R2 dataset
+dump. Every monitored entity goes through the full
 research → extract → verify chain and lands as a **pending proposal** — the
 monitor never publishes; review happens in `/admin` each morning. Entity
 freshness (`last_researched_at` / `next_research_at`, tiered 7/30/90d by AI
 adjacency) is stamped on every materialize, so the loop always picks the
-stalest work first.
+stalest work first. `.gitea/workflows/triggers.yml` runs the GitHub release
+watch hourly; `announcements.yml` rotates trigger kinds weekly.
+
+## Invariant (§13)
+Agents propose; evidence supports; validation decides; the database publishes.
+No agent-reachable path writes canonical tables directly: summaries, releases,
+enrichments, and announcement sources all stage inside pending proposals and
+land only via approve/materialize (or narrow Tier-A). Auth is fail-closed —
+gates open only with `ALLOW_OPEN_GATE=1` (local dev); pending proposal reads
+require a `research`-tier key.
 
 ## Review console (`/admin`)
 Edge-gated by Cloudflare Access (allowlisted emails); server calls use

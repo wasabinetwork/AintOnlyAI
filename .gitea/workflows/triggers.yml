@@ -1,0 +1,20 @@
+name: Hourly triggers
+
+# Lightweight event watch: every hour, poll GitHub releases on tracked repos.
+# Unseen tags land as pending `release_watch` proposals (verify runs in the
+# background); publishing stays human-gated. No broad research runs here —
+# those stay on the nightly/weekly schedules.
+on:
+  schedule:
+    - cron: "0 * * * *"
+
+jobs:
+  triggers:
+    runs-on: ubuntu-latest
+    steps:
+      - name: GitHub releases scan (hourly x5)
+        run: |
+          curl -f --max-time 1200 -X POST "https://api.aintonlyai.world/api/v1/agents/releases/scan" \
+            -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
+            -H "content-type: application/json" \
+            -d '{"limit":5}'
