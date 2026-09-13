@@ -38,13 +38,17 @@ export const load: PageServerLoad = async ({ platform }) => {
       return fallback;
     }
   };
-  const [proposals, runs, status] = await Promise.all([
+  const [proposals, runs, status, queues, failedRuns, changes, sources] = await Promise.all([
     safe<{ results: any[] }>("/api/v1/proposals?status=pending", { results: [] }),
-    safe<{ results: any[] }>("/api/v1/agent-runs", { results: [] }),
+    safe<{ results: any[] }>("/api/v1/agent-runs?limit=30", { results: [] }),
     safe<{ search_provider: string; llm_configured: boolean; base_url: string }>(
       "/api/v1/agents/status",
       { search_provider: "n/a", llm_configured: false, base_url: "" },
     ),
+    safe<Record<string, { count: number; sample: any[] }>>("/api/v1/browse/queues", {}),
+    safe<{ results: any[] }>("/api/v1/agent-runs?status=failed&limit=20", { results: [] }),
+    safe<{ results: any[] }>("/api/v1/browse/change-events?limit=20", { results: [] }),
+    safe<{ results: any[] }>("/api/v1/browse/sources?limit=100", { results: [] }),
   ]);
   const all = await safe<{ results: any[] }>("/api/v1/proposals", { results: [] });
   const keys = await safe<{ results: any[] }>("/api/v1/keys", { results: [] });
@@ -52,6 +56,10 @@ export const load: PageServerLoad = async ({ platform }) => {
     pending: proposals.results ?? [],
     all: all.results ?? [],
     runs: runs.results ?? [],
+    failedRuns: failedRuns.results ?? [],
+    queues,
+    changes: changes.results ?? [],
+    sources: sources.results ?? [],
     status,
     apiError,
     apiBase: API,

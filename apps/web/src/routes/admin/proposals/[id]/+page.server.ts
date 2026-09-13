@@ -65,6 +65,18 @@ export const actions: Actions = {
     }
     throw redirect(303, "/admin");
   },
+  approveMonitored: async ({ params, platform }) => {
+    const { API, KEY } = config(platform);
+    try {
+      await api(API, KEY, `/api/v1/proposals/${params.id}/approve-monitored`, {
+        method: "POST",
+        body: JSON.stringify({ days: 14 }),
+      });
+    } catch {
+      return fail(500, { error: "monitored approve failed" });
+    }
+    throw redirect(303, "/admin");
+  },
   reject: async ({ params, platform }) => {
     const { API, KEY } = config(platform);
     try {

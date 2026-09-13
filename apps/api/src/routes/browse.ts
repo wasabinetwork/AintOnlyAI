@@ -641,6 +641,59 @@ browseRouter.get("/queues", async (c) => {
   const confSample = await q(
     sql`SELECT id, agent_id, research_type FROM proposals WHERE status = 'pending' AND payload->'verification'->'contradicts' IS NOT NULL AND jsonb_array_length(payload->'verification'->'contradicts') > 0 ORDER BY created_at DESC LIMIT ${sample}`,
   );
+  // NEW ENTITY queue (§26): pending discovery proposals with unapproved
+  // candidates — agents approved them into stubs later via the stale loop.
+  const newEnt = await q(
+    sql`SELECT id, payload->'vertical' AS vertical, payload->'entities' AS entities FROM proposals WHERE status = 'pending' AND research_type = 'vertical_discovery' ORDER BY created_at DESC LIMIT ${sample}`,
+  );
+  // NEW EVENT queue (§26): staged-but-unprocessed scan hits from recent
+  // announcement/release runs, minus urls since sourced or staged pending.
+  const recentRuns = await q<{ metrics: any }>(
+    sql`SELECT metrics FROM agent_runs WHERE type IN ('announcement_scan', 'release_scan') ORDER BY started_at DESC LIMIT 5`,
+  );
+  const stagedHits: { title: string; url: string; trigger: string }[] = [];
+  for (const r of recentRuns) {
+    for (const s of (r.metrics as any)?.staged ?? []) {
+      if (s && !s.processed && s.url) stagedHits.push({ title: s.title ?? "", url: s.url, trigger: s.trigger ?? "" });
+    }
+  }
+  const srcUrls = new Set(
+    (await q<{ url: string }>(sql`SELECT url FROM sources`)).map((r) => r.url),
+  );
+  const pendingUrls = new Set<string>();
+  try {
+    const pend = await q<{ payload: any }>(
+      sql`SELECT payload FROM proposals WHERE status = 'pending' LIMIT 200`,
+    );
+    for (const p of pend) {
+      for (const s of (p.payload as any)?.sources ?? []) if (s?.url) pendingUrls.add(s.url);
+      if ((p.payload as any)?.announcement?.url) pendingUrls.add((p.payload as any).announcement.url);
+    }
+  } catch {
+    // payload scan edge — fall back to sources-only dedup
+  }
+  const newEvents = stagedHits.filter((h) => !srcUrls.has(h.url) && !pendingUrls.has(h.url)).slice(0, sample);
+  // NEW TECHNOLOGY queue (§26): recent emerging-tech entities + first-seen
+  // sub-areas (≤3 uses overall) — novel graph vocabulary needing research.
+  const newTech = await q(
+    sql`SELECT e.id, e.slug, e.name, e.subcategories FROM entities e
+      WHERE e.status <> 'deleted' AND e.categories @> to_jsonb(ARRAY['emerging_technologies'])
+      AND e.created_at > NOW() - INTERVAL '30 days'
+      ORDER BY e.created_at DESC LIMIT ${sample}`,
+  );
+  // THIN GRAPH (§26 missing-relationship): 1–2 edges — connected but
+  // under-mapped, distinct from zero-edge orphans.
+  const thinCount = await q<{ count: string }>(
+    sql`SELECT COUNT(*)::int AS count FROM entities e
+      WHERE e.status <> 'deleted' AND e.categories <> '[]'::jsonb
+      AND (SELECT COUNT(*) FROM relationships r WHERE r.subject_id = e.id OR r.object_id = e.id) BETWEEN 1 AND 2`,
+  );
+  const thinSample = await q(
+    sql`SELECT e.id, e.slug, e.name, e.type FROM entities e
+      WHERE e.status <> 'deleted' AND e.categories <> '[]'::jsonb
+      AND (SELECT COUNT(*) FROM relationships r WHERE r.subject_id = e.id OR r.object_id = e.id) BETWEEN 1 AND 2
+      LIMIT ${sample}`,
+  );
   // Duplicate-candidate queue (§23): exact-key collisions (ticker, shared
   // alias element) plus trigram name similarity (guarded — needs pg_trgm).
   // Each pair links straight into the prefilled merge action.
@@ -677,6 +730,10 @@ browseRouter.get("/queues", async (c) => {
     unverified_claims: { count: Number(unverCount[0]?.count ?? 0), sample: unverSample },
     conflicting_sources: { count: Number(confCount[0]?.count ?? 0), sample: confSample },
     duplicates: { count: dupePairs.length, sample: dupePairs.slice(0, sample) },
+    new_entities: { count: newEnt.length, sample: newEnt },
+    new_events: { count: newEvents.length, sample: newEvents },
+    new_technologies: { count: newTech.length, sample: newTech },
+    thin_graph: { count: Number(thinCount[0]?.count ?? 0), sample: thinSample },
   });
 });
 

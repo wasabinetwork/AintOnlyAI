@@ -118,7 +118,10 @@ Pre-typed results flow through extraction with provenance intact.
 - `POST /api/v1/agents/enrich-backlog { limit }` → enrich tag-less entities
   (weekly via `monitor.yml`).
 - `GET  /api/v1/browse/queues` → research queues (`stale`, `low_confidence`,
-  `orphans`, `unverified_claims`) with counts + samples.
+  `orphans`, `unverified_claims`, `conflicting_sources`, `duplicates`,
+  `new_entities`, `new_events`, `new_technologies`, `thin_graph`) with counts
+  + samples. Consumers: monitor (stale/orphans), `/lowconf/scan`,
+  `/conflicts/recheck`, backlogs.
 - `GET  /api/v1/browse/change-events` → field-level change history.
 - `POST /api/v1/agents/summarize { slug }` → LLM What-They-Do / Why-It-Matters
   summary staged as a pending `entity_summary` proposal (`202`); approving
@@ -220,6 +223,18 @@ verifications. `GET /browse/queues` gained `conflicting_sources`.
   `facility_opening` / `capacity_expansion` automatically. Public:
   `/browse/events?kind=` (+ per-kind RSS), homepage Recent Developments from
   dated events, kind-aware search group.
+
+## Review tiers (§27)
+`verified → A, needs_review → B, rejected → C` (verify overwrites the initial
+insert-time tier). **Tier A**: narrow auto-publish (announcement + 7 gates
+incl. confidence ≥ 0.6). **Tier B**: publish-with-monitoring — manual
+`approve-monitored` or automatic for strong rows (conf ≥ 0.85, ≥2 hosts, zero
+contradicts, closure-clean); status `approved` (distinct from `published`)
+with a watch deadline; `/agents/monitored/recheck` re-verifies past-deadline
+rows; rollback = reject. Verify screens include `sensitive_screen` (PII /
+secrets → Tier C) and `unusual_screen` (first-seen predicates, conf≥0.9 on
+≤1 source → Tier C). Statuses: `pending → published` (approve) /
+`approved` (monitored) / `rejected`; `published` auto-rows revert via reject.
 
 ## Invariant (§13)
 Agents propose; evidence supports; validation decides; the database publishes.

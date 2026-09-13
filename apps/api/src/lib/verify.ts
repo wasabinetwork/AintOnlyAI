@@ -302,7 +302,64 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
       });
     }
 
-    // 8. Hallucination tripwire (deterministic): every claim must share at
+    // 8. Sensitive-info screen (Tier-C trigger): PII / secrets patterns in
+    // any statement, description, or source snippet force human review.
+    {
+      const SENSITIVE: [string, RegExp][] = [
+        ["ssn", /\b\d{3}-\d{2}-\d{4}\b/],
+        ["card", /\b\d{4}[- ]\d{4}[- ]\d{4}[- ]\d{4}\b/],
+        ["private-key", /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
+        ["api-secret", /\bsk-(live|test|or-v1|or-)[A-Za-z0-9-_]{8,}/],
+        ["marked-confidential", /confidential|do not (distribute|disclose|share)/i],
+      ];
+      const haystack = [
+        ...claims.map((c) => String(c.statement ?? "")),
+        ...ents.map((e) => `${e.description ?? ""} ${(e.aliases ?? []).join(" ")}`),
+        ...sources.map((s) => `${s.title ?? ""}`),
+      ].join("\n");
+      const hits = SENSITIVE.filter(([, re]) => re.test(haystack)).map(([n]) => n);
+      checks.push({
+        name: "sensitive_screen",
+        pass: hits.length === 0,
+        detail: hits.length === 0 ? "no PII/secret patterns" : `flagged: ${hits.join(", ")}`,
+      });
+    }
+
+    // 9. Unusual-claim screen (Tier-C trigger): first-seen predicates in
+    // the graph, or very-high-confidence claims resting on a single source.
+    {
+      const usedPreds = new Set(
+        (((await db.execute(sql`SELECT DISTINCT predicate AS p FROM relationships`)) as any).rows?.map(
+          (r: any) => r.p,
+        ) ?? []) as string[],
+      );
+      const seenClaimPreds = new Set(
+        (
+          ((await db.execute(
+            sql`SELECT DISTINCT predicate AS p FROM claims WHERE predicate IS NOT NULL`,
+          )) as any).rows?.map((r: any) => r.p) ?? []
+        ) as string[],
+      );
+      const odd: string[] = [];
+      [...rels, ...claims].forEach((r, i) => {
+        if (r.predicate && !usedPreds.has(r.predicate) && !seenClaimPreds.has(r.predicate)) {
+          odd.push(`#${i} first-seen predicate ${r.predicate}`);
+        }
+      });
+      claims.forEach((c, i) => {
+        const nsrc = (c.source_urls ?? c.source_ids ?? []).length;
+        if (Number(c.confidence ?? 0) >= 0.9 && nsrc <= 1) {
+          odd.push(`#${i} conf≥0.9 on ${nsrc} source(s)`);
+        }
+      });
+      checks.push({
+        name: "unusual_screen",
+        pass: odd.length === 0,
+        detail: odd.length === 0 ? "no unusual claims" : odd.slice(0, 6).join("; "),
+      });
+    }
+
+    // 10. Hallucination tripwire (deterministic): every claim must share at
     // least 2 significant words with the pooled evidence (titles/URLs plus
     // extracted chunks). Catches entities/numbers invented out of source.
     // Approximate — the LLM judge stays authoritative; this only fails the
@@ -433,6 +490,13 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
     } catch (e) {
       console.error(`[verify] auto-publish failed for ${proposalId}:`, e);
     }
+    // Tier-B accelerated path: strong needs_review rows enter monitored
+    // publish instead of waiting for a human. Same never-throws contract.
+    try {
+      await tryAutoTierB(proposalId);
+    } catch (e) {
+      console.error(`[verify] tier-B publish failed for ${proposalId}:`, e);
+    }
 
     return {
       verdict,
@@ -523,6 +587,66 @@ export async function tryAutoPublish(
     return receipt;
   } catch (e) {
     console.error(`[verify] tryAutoPublish failed for ${proposalId}:`, e);
+    return null;
+  }
+}
+
+// Tier-B accelerated path (§27): a needs_review proposal with strong numbers
+// (confidence ≥ 0.85, ≥2 hosts, zero contradicts, closure-clean) enters
+// MONITORED publish automatically — status `approved` (distinct from
+// `published`) with a 14-day watch deadline. Human reviewers can still
+// approve/reject anything; rollback = reject. Never throws.
+export async function tryAutoTierB(proposalId: string): Promise<{ at: string; reason: string } | null> {
+  try {
+    const [row] = await db.select().from(proposals).where(eq(proposals.id, proposalId)).limit(1);
+    if (!row || row.status !== "pending") return null;
+    const payload = (row.payload ?? {}) as any;
+    if (payload?.verification?.verdict !== "needs_review") return null;
+    if (Number(row.confidence ?? 0) < 0.85) return null;
+    if ((payload?.verification?.contradicts ?? []).length > 0) return null;
+    const srcs: any[] = payload.sources ?? [];
+    const hosts = new Set(
+      srcs
+        .map((s) => {
+          try {
+            return new URL(s.url).hostname;
+          } catch {
+            return null;
+          }
+        })
+        .filter(Boolean),
+    );
+    if (hosts.size < 2) return null;
+    const ents: any[] = payload.entities ?? [];
+    const rels: any[] = payload.relationships ?? [];
+    const claims: any[] = payload.claims ?? [];
+    if (!ents.every((e) => isEntityType(e.type))) return null;
+    if (![...rels, ...claims].every((r) => !r.predicate || canonicalPredicate(r.predicate))) return null;
+    const selSlugs = new Set(
+      ents.map((e) => e.slug ?? String(e.name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-")),
+    );
+    const existing = await db.select({ slug: entities.slug }).from(entities);
+    const known = new Set([...existing.map((r) => r.slug), ...selSlugs]);
+    const ends = (o: any) => [o.subject_slug ?? o.subject_id, o.object_slug ?? o.object_id];
+    if (![...rels, ...claims].every((r) => ends(r).every((s) => !s || known.has(s)))) return null;
+    await materialize(payload, { agentId: row.agentId });
+    const until = new Date(Date.now() + 14 * 86400000).toISOString();
+    const receipt = {
+      at: new Date().toISOString(),
+      reason: "tier-B monitored auto-publish: needs_review + conf≥0.85 + multi-source + closure-clean",
+    };
+    await db
+      .update(proposals)
+      .set({
+        status: "approved",
+        reviewedAt: new Date(),
+        payload: { ...payload, auto_publish: receipt, monitored: { until, watch_days: 14, auto: true } },
+      })
+      .where(eq(proposals.id, proposalId));
+    await emitEvent("proposal.published", proposalId, { monitored: true, auto: true, until });
+    return receipt;
+  } catch (e) {
+    console.error(`[verify] tryAutoTierB failed for ${proposalId}:`, e);
     return null;
   }
 }

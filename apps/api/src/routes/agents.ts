@@ -1,9 +1,12 @@
+import { randomUUID } from "crypto";
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "../db";
-import { entities } from "../db/schema";
+import { entities, agentRuns, proposals } from "../db/schema";
+import { webSearch } from "../lib/search";
+import { verifyProposal } from "../lib/verify";
 import { agentAuth, protect } from "../lib/auth";
 import { runResearch, runDiscovery, runEnrich, extractResearch } from "../lib/agents";
 import { scanAnnouncements, scanReleases, TRIGGER_QUERIES } from "../lib/announce";
@@ -77,6 +80,21 @@ agentsRouter.post("/monitor", agentAuth("research"), async (c) => {
       failures.push({ entity: cand.name, error: String(err).slice(0, 200) });
     }
   }
+  // Batch failures persist as a run row (failed-ingestion visibility) —
+  // response-only JSON evaporates on the next schedule.
+  await db.insert(agentRuns).values({
+    id: randomUUID(),
+    agentId: "monitor-batch",
+    type: "monitor_batch",
+    status: failures.length && !proposals.length ? "failed" : "finished",
+    metrics: {
+      limit,
+      count: proposals.length,
+      failures: failures.length,
+      failure_items: failures.slice(0, 10),
+      proposal_ids: proposals.map((p) => p.proposalId),
+    },
+  });
   return c.json({ count: proposals.length, limit, proposals, failures }, 200);
 });
 
@@ -157,7 +175,161 @@ agentsRouter.post("/enrich-backlog", agentAuth("research"), async (c) => {
       failures.push({ slug: r.slug, error: String(err).slice(0, 200) });
     }
   }
+  await db.insert(agentRuns).values({
+    id: randomUUID(),
+    agentId: "enrich-backlog",
+    type: "enrich_backlog",
+    status: failures.length && !enriched.length ? "failed" : "finished",
+    metrics: {
+      limit,
+      count: enriched.length,
+      failures: failures.length,
+      failure_items: failures.slice(0, 10),
+    },
+  });
   return c.json({ count: enriched.length, enriched, failures }, 200);
+});
+
+// Low-confidence re-research (§26 consumer): the weakest researched rows
+// get a fresh research pass each. Bounded; pending proposals as usual.
+agentsRouter.post("/lowconf/scan", agentAuth("research"), async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const limit = Math.min(Math.max(Number(body.limit ?? 5) || 5, 1), 10);
+  const rows = await db
+    .select({ slug: entities.slug, name: entities.name })
+    .from(entities)
+    .where(sql`description <> '' AND confidence < 0.6 AND status <> 'deleted'`)
+    .orderBy(sql`confidence ASC, next_research_at ASC NULLS FIRST`)
+    .limit(limit);
+  const proposals: { entity: string; proposalId: string }[] = [];
+  const failures: { entity: string; error: string }[] = [];
+  for (const r of rows) {
+    try {
+      const outcome = await runResearch(r.name);
+      proposals.push({ entity: r.name, proposalId: outcome.proposalId });
+    } catch (err) {
+      failures.push({ entity: r.name, error: String(err).slice(0, 200) });
+    }
+  }
+  await db.insert(agentRuns).values({
+    id: randomUUID(),
+    agentId: "lowconf-batch",
+    type: "lowconf_batch",
+    status: failures.length && !proposals.length ? "failed" : "finished",
+    metrics: {
+      limit,
+      count: proposals.length,
+      failures: failures.length,
+      failure_items: failures.slice(0, 10),
+      proposal_ids: proposals.map((p) => p.proposalId),
+    },
+  });
+  return c.json({ count: proposals.length, proposals, failures }, 200);
+});
+
+// Conflict counter-evidence (§26 consumer): for pending contradicted
+// proposals, run targeted searches on the disputed statements and stage a
+// `conflict_watch` proposal with fresh evidence. Reviewer reconciles.
+agentsRouter.post("/conflicts/recheck", agentAuth("research"), async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const limit = Math.min(Math.max(Number(body.limit ?? 3) || 3, 1), 5);
+  const rows = await db
+    .select({ id: proposals.id, payload: proposals.payload })
+    .from(proposals)
+    .where(eq(proposals.status, "pending"))
+    .limit(50);
+  const staged: { proposalId: string; origin: string }[] = [];
+  const failures: { origin: string; error: string }[] = [];
+  let done = 0;
+  for (const r of rows) {
+    if (done >= limit) break;
+    const pl = (r.payload ?? {}) as any;
+    const contra: { i: number; reason: string }[] = pl.verification?.contradicts ?? [];
+    if (!contra.length) continue;
+    try {
+      const idx = contra[0].i;
+      const stmt = pl.claims?.[idx]?.statement ?? "";
+      if (!stmt) continue;
+      const hits = await webSearch(stmt.slice(0, 200), 5);
+      if (!hits.length) continue;
+      const [row] = await db
+        .insert(proposals)
+        .values({
+          agentId: "conflict-agent",
+          researchType: "conflict_watch",
+          payload: {
+            origin_proposal_id: r.id,
+            disputed_claim_index: idx,
+            disputed_statement: stmt,
+            entities: [],
+            relationships: [],
+            claims: hits.slice(0, 3).map((h) => ({
+              statement: `${h.title}: ${(h.content ?? "").slice(0, 300)}`,
+              source_urls: [h.url],
+              confidence: 0.6,
+            })),
+            sources: hits.slice(0, 5).map((h) => ({ url: h.url, title: h.title, type: "web" })),
+          },
+          confidence: "0.6",
+          reviewTier: "B",
+        })
+        .returning({ id: proposals.id });
+      verifyProposal(row.id).catch(() => {});
+      staged.push({ proposalId: row.id, origin: r.id });
+      done++;
+    } catch (err) {
+      failures.push({ origin: r.id, error: String(err).slice(0, 200) });
+    }
+  }
+  await db.insert(agentRuns).values({
+    id: randomUUID(),
+    agentId: "conflict-batch",
+    type: "conflict_batch",
+    status: "finished",
+    metrics: { count: staged.length, failures: failures.length, failure_items: failures.slice(0, 10) },
+  });
+  return c.json({ count: staged.length, staged, failures }, 200);
+});
+
+// Monitored-publish recheck (§27 Tier B): re-verify approved rows past
+// their watch deadline. Reports verdicts; past-verdict rows need reviewer
+// eyes (rollback = reject). Bounded.
+agentsRouter.post("/monitored/recheck", agentAuth("research"), async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const limit = Math.min(Math.max(Number(body.limit ?? 10) || 10, 1), 20);
+  const rows = await db.select().from(proposals).where(eq(proposals.status, "approved")).limit(50);
+  const now = Date.now();
+  const due = rows.filter((r) => {
+    const until = ((r.payload ?? {}) as any)?.monitored?.until;
+    return until && new Date(until).getTime() < now;
+  }).slice(0, limit);
+  const checked: { proposal_id: string; verdict: string; confidence: number | null }[] = [];
+  const failures: { proposal_id: string; error: string }[] = [];
+  for (const r of due) {
+    try {
+      const v = await verifyProposal(r.id);
+      const [fresh] = await db
+        .select({ confidence: proposals.confidence })
+        .from(proposals)
+        .where(eq(proposals.id, r.id))
+        .limit(1);
+      checked.push({
+        proposal_id: r.id,
+        verdict: v.verdict,
+        confidence: fresh?.confidence != null ? Number(fresh.confidence) : null,
+      });
+    } catch (err) {
+      failures.push({ proposal_id: r.id, error: String(err).slice(0, 200) });
+    }
+  }
+  await db.insert(agentRuns).values({
+    id: randomUUID(),
+    agentId: "monitored-recheck",
+    type: "monitored_recheck",
+    status: "finished",
+    metrics: { checked: checked.length, needs_attention: checked.filter((x) => x.verdict !== "verified").length },
+  });
+  return c.json({ checked, failures }, 200);
 });
 
 // Standalone Extraction (PRD stage): map a research packet to slug-keyed
@@ -200,6 +372,18 @@ agentsRouter.post("/summarize-backlog", agentAuth("research"), async (c) => {
       failures.push({ slug: r.slug, error: String(err).slice(0, 200) });
     }
   }
+  await db.insert(agentRuns).values({
+    id: randomUUID(),
+    agentId: "summarize-backlog",
+    type: "summarize_backlog",
+    status: failures.length && !summarized.length ? "failed" : "finished",
+    metrics: {
+      limit,
+      count: summarized.length,
+      failures: failures.length,
+      failure_items: failures.slice(0, 10),
+    },
+  });
   return c.json({ count: summarized.length, summarized, failures }, 200);
 });
 

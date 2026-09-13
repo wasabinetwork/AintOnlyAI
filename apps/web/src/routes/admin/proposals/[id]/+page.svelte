@@ -271,6 +271,9 @@
           <form method="POST" action="?/approve">
             <button class="btn approve">Approve all</button>
           </form>
+          <form method="POST" action="?/approveMonitored" title="Tier-B: publish with 14-day monitoring watch">
+            <button class="btn approve">Approve monitored</button>
+          </form>
           <form method="POST" action="?/reject">
             <button class="btn reject">Reject</button>
           </form>

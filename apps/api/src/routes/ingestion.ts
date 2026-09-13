@@ -1,8 +1,9 @@
+import { randomUUID } from "crypto";
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import { db } from "../db";
-import { proposals } from "../db/schema";
+import { proposals, agentRuns } from "../db/schema";
 import { emitEvent } from "../lib/events";
 import { agentAuth } from "../lib/auth";
 import { verifyProposal } from "../lib/verify";
@@ -24,10 +25,18 @@ const researchSchema = z.object({
 ingestionRouter.post("/research", agentAuth("propose"), zValidator("json", researchSchema), async (c) => {
   const body = c.req.valid("json");
   // Sourceless claims are rejected early: evidence is non-negotiable.
+  // Rejections persist as failed run rows (failed-ingestion visibility).
   const sourceless = (body.claims ?? []).filter(
     (cl: any) => !((cl.source_urls ?? cl.source_ids ?? []).length),
   );
   if (sourceless.length > 0) {
+    await db.insert(agentRuns).values({
+      id: randomUUID(),
+      agentId: body.agent_id ?? "ingestion",
+      type: "ingestion_submit",
+      status: "failed",
+      metrics: { error: "sourceless claims rejected", count: sourceless.length },
+    });
     return c.json(
       { error: "sourceless claims rejected", count: sourceless.length },
       400,

@@ -83,7 +83,8 @@ Two credential kinds exist:
 | GET | `/proposals/:id` | Proposal + payload (key required). |
 | POST | `/proposals/:id/approve` | **Admin.** Materialize full payload into the graph. Returns the `materialize` report (`{entities, relationships, dropped[]}` — unknown predicates rejected with reasons, never coerced). |
 | POST | `/proposals/:id/approve-selected` | **Admin.** Materialize a selected subset (`{entities[], relationships[], claims[]}` indexes); unselected rows discarded (publish-once). Closure rule: rels/claims apply only if every endpoint is selected or in-DB. |
-| POST | `/proposals/:id/reject` | **Admin.** Reject (also reverts auto-published rows; graph data stays). Non-pending rows otherwise get `409`. |
+| POST | `/proposals/:id/reject` | **Admin.** Reject (reverts auto-publishes; rolls back monitored `approved` rows; graph data stays). Non-pending rows otherwise get `409`. |
+| POST | `/proposals/:id/approve-monitored` | **Admin.** Tier-B publish with watch deadline (`{days}`, default 14): status `approved`, rollback via reject. |
 
 ## Agents (`research` tier; status public)
 | Method | Path | Notes |
@@ -95,6 +96,9 @@ Two credential kinds exist:
 | POST | `/agents/monitor` | `{ limit }` (default 4, max 10) → researches stalest entities; nightly via schedule. |
 | POST | `/agents/announcements/scan` | `{ limit, trigger }` → news-driven proposals per trigger kind; weekly via schedule (rotating). |
 | POST | `/agents/releases/scan` | `{ limit }` → unseen GitHub tags as `release_watch` proposals; hourly via schedule. |
+| POST | `/agents/lowconf/scan` | `{ limit }` → re-research lowest-confidence rows. |
+| POST | `/agents/conflicts/recheck` | `{ limit }` → counter-evidence `conflict_watch` proposals for contradicted rows. |
+| POST | `/agents/monitored/recheck` | `{ limit }` → re-verify past-deadline Tier-B publishes; reports verdicts. |
 | GET | `/agents/triggers` | Monitoring trigger kinds. |
 | POST | `/agents/summarize` | `{ slug }` → summary staged as pending `entity_summary` proposal (`202`); approve writes `metrics`. |
 | POST | `/agents/summarize-backlog` | `{ limit }` → stage summaries for entities lacking them (nightly). |

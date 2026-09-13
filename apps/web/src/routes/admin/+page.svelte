@@ -5,6 +5,12 @@
   export let form: ActionData;
   $: mergeLoser = $page.url.searchParams.get("merge_loser") ?? "";
   $: mergeWinner = $page.url.searchParams.get("merge_winner") ?? "";
+  $: sourcesByType = (() => {
+    const m: Record<string, number> = {};
+    for (const s of data.sources ?? []) m[s.type ?? "unknown"] = (m[s.type ?? "unknown"] ?? 0) + 1;
+    return Object.entries(m).sort((a, b) => b[1] - a[1]);
+  })();
+  $: weakSources = (data.sources ?? []).filter((s: any) => (s.reliability ?? 1) < 0.6).slice(0, 8);
 
   $: grouped = {
     pending: data.all.filter((p) => p.status === "pending"),
@@ -152,6 +158,86 @@
     </div>
 
     <div class="card">
+      <h3>Research Queues</h3>
+      {#if data.queues && Object.keys(data.queues).length}
+        {#each Object.entries(data.queues) as [qname, q]}
+          <div class="rel" style="align-items:flex-start;">
+            <div style="flex:1;">
+              <div><strong>{qname.replace(/_/g, " ")}</strong> · {q.count}</div>
+              {#if (q.sample ?? []).length}
+                <div class="meta" style="margin-top:4px;">
+                  {#each q.sample.slice(0, 5) as s}
+                    <div style="margin-top:2px;">
+                      {#if qname === "duplicates"}
+                        <code>{s.a_slug}</code> ≈ <code>{s.b_slug}</code> [{s.signals}]
+                        <a style="color:var(--accent);" href={`/admin?merge_loser=${encodeURIComponent(s.a_slug)}&merge_winner=${encodeURIComponent(s.b_slug)}`}>merge →</a>
+                      {:else if s.slug}
+                        {s.name ?? s.slug} <span class="meta">({s.slug})</span>
+                      {:else if s.statement}
+                        {(s.statement ?? "").slice(0, 90)}
+                      {:else if s.title}
+                        {(s.title ?? "").slice(0, 90)}
+                      {:else}
+                        <code>{s.id?.slice(0, 8) ?? "?"}</code> {s.research_type ?? s.type ?? ""}
+                        {#if s.id && String(s.id).length > 20}<a style="color:var(--accent);" href={`/admin/proposals/${s.id}`}>proposal →</a>{/if}
+                      {/if}
+                    </div>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          </div>
+        {/each}
+      {:else}
+        <p style="color:var(--muted);">No queue data (API unreachable?).</p>
+      {/if}
+    </div>
+
+    <div class="card" style="border-color:#e74c3c;">
+      <h3>Failed Runs ({data.failedRuns.length})</h3>
+      {#each data.failedRuns.slice(0, 10) as r}
+        <div class="rel">
+          <span><strong>{r.agent_id ?? r.id}</strong> · {r.type}</span>
+          <span class="meta">{r.metrics?.error ?? `${r.metrics?.failures ?? 0} item failures`}</span>
+          {#if r.metrics?.proposal_id}
+            <a class="meta" style="color:var(--accent);" href={`/admin/proposals/${r.metrics.proposal_id}`}>proposal →</a>
+          {/if}
+        </div>
+      {:else}
+        <p style="color:var(--muted);">No failures recorded.</p>
+      {/each}
+    </div>
+
+    <div class="card">
+      <h3>Source Review (sample of {data.sources.length})</h3>
+      {#if data.sources.length}
+        <p class="meta">By type: {sourcesByType.map(([t, n]) => `${t} ${n}`).join(" · ")}</p>
+        {#if weakSources.length}
+          <div class="meta" style="margin-top:6px;">Low reliability (&lt;60%):</div>
+          {#each weakSources as s}
+            <div class="meta" style="margin-top:2px;">
+              {s.title || s.url} · {s.type} · rel {Math.round((s.reliability ?? 0) * 100)}%
+            </div>
+          {/each}
+        {/if}
+      {:else}
+        <p style="color:var(--muted);">No source data.</p>
+      {/if}
+    </div>
+
+    <div class="card">
+      <h3>Change History (latest {data.changes.length})</h3>
+      {#each data.changes.slice(0, 15) as h}
+        <div class="rel">
+          <span><strong>{h.field}</strong> changed</span>
+          <span class="meta" style="margin-left:auto;">{String(h.created_at).slice(0, 10)}</span>
+        </div>
+      {:else}
+        <p style="color:var(--muted);">No changes recorded.</p>
+      {/each}
+    </div>
+
+    <div class="card">
       <h3>Agent Runs ({data.runs.length})</h3>
       {#each data.runs.slice(0, 20) as r}
         <div class="rel">
@@ -202,6 +288,9 @@
               <span>{p.payload?.entity_hint ?? p.id}</span>
             </a>
             <span class="pred">{p.status}</span>
+            {#if p.payload?.monitored?.until}
+              <span class="meta" title="Tier-B monitored publish">👁 until {String(p.payload.monitored.until).slice(0, 10)}</span>
+            {/if}
           </div>
         {/each}
       </div>

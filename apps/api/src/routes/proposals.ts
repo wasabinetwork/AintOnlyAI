@@ -739,6 +739,34 @@ proposalsRouter.get("/:id", agentAuth("research"), async (c) => {
   return c.json(row);
 });
 
+// POST /:id/approve-monitored (admin-only) — Tier-B "publish with
+// monitoring": materializes like approve, but records status `approved`
+// (distinct from `published`) with a watch deadline. The recheck job
+// re-verifies past-deadline rows; reviewers roll back via reject.
+proposalsRouter.post("/:id/approve-monitored", protect(), async (c) => {
+  const id = c.req.param("id");
+  if (!id) return c.json({ error: "missing id" }, 400);
+  const body = await c.req.json().catch(() => ({}));
+  const days = Math.min(Math.max(Number(body.days ?? 14) || 14, 1), 90);
+  const [row] = await db.select().from(proposals).where(eq(proposals.id, id)).limit(1);
+  if (!row) return c.json({ error: "not found" }, 404);
+  if (row.status !== "pending") {
+    return c.json({ id, status: row.status, error: "proposal is closed" }, 409);
+  }
+  const report = await materialize(row.payload, { agentId: row.agentId });
+  const until = new Date(Date.now() + days * 86400000).toISOString();
+  await db
+    .update(proposals)
+    .set({
+      status: "approved",
+      reviewedAt: new Date(),
+      payload: { ...(row.payload as any), monitored: { until, watch_days: days } },
+    })
+    .where(eq(proposals.id, id));
+  await emitEvent("proposal.published", null, { proposal_id: id, monitored: true, until });
+  return c.json({ id, status: "approved", monitored_until: until, materialize: report });
+});
+
 proposalsRouter.post("/:id/approve", protect(), async (c) => {
   const id = c.req.param("id");
   if (!id) return c.json({ error: "missing id" }, 400);
@@ -860,7 +888,10 @@ proposalsRouter.post("/:id/reject", protect(), async (c) => {
   // closed stays closed.
   const auto = (existing.payload as any)?.auto_publish;
   const reverting = existing.status === "published" && auto && !auto.reverted_at;
-  if (existing.status !== "pending" && !reverting) {
+  // Rollback path: monitored (approved) publishes roll back via reject —
+  // graph data stays, the row stops counting as approved.
+  const rollingBack = existing.status === "approved";
+  if (existing.status !== "pending" && !reverting && !rollingBack) {
     return c.json({ id, status: existing.status, error: "proposal is closed" }, 409);
   }
   await db
@@ -878,8 +909,17 @@ proposalsRouter.post("/:id/reject", protect(), async (c) => {
         : {}),
     })
     .where(and(eq(proposals.id, id)));
-  await emitEvent("proposal.rejected", null, { proposal_id: id, reverted_auto_publish: !!reverting });
-  return c.json({ id, status: "rejected", reverted: reverting ? true : undefined });
+  await emitEvent("proposal.rejected", null, {
+    proposal_id: id,
+    reverted_auto_publish: !!reverting,
+    rolled_back_monitored: !!rollingBack,
+  });
+  return c.json({
+    id,
+    status: "rejected",
+    reverted: reverting ? true : undefined,
+    rolled_back: rollingBack ? true : undefined,
+  });
 });
 
 // ---- agent run log (read) ----
@@ -888,9 +928,11 @@ export const agentRunsRouter = new Hono();
 agentRunsRouter.get("/", async (c) => {
   const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 100) || 100, 1), 200);
   const offset = Math.max(Number(c.req.query("offset") ?? 0) || 0, 0);
+  const status = c.req.query("status");
   const rows = await db
     .select()
     .from(agentRuns)
+    .where(status ? eq(agentRuns.status, status) : undefined)
     .orderBy(desc(agentRuns.startedAt))
     .limit(limit)
     .offset(offset);

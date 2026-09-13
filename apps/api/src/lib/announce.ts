@@ -140,7 +140,7 @@ export async function scanReleases(limit = 5): Promise<AnnouncementResult> {
     }
     await db
       .update(agentRuns)
-      .set({ status: "finished", finishedAt: new Date(), metrics: { limit, count: created.length, failures: failures.length } })
+      .set({ status: "finished", finishedAt: new Date(), metrics: { limit, count: created.length, failures: failures.length, failure_items: failures.slice(0, 10) } })
       .where(eq(agentRuns.id, runId));
     return { count: created.length, proposals: created, failures, runId };
   } catch (err) {
@@ -352,12 +352,37 @@ export async function scanAnnouncements(
         failures.push({ announcement: h.title, error: String(err).slice(0, 200) });
       }
     }
+    // Stage ALL hits in the run metrics — including over-limit drops that
+    // would otherwise vanish silently. The new_events queue surfaces the
+    // unprocessed ones for follow-up.
+    const failedTitles = new Set(failures.map((f) => f.announcement));
+    const dropped = hits.filter((h) => h.url && !seen.has(h.url)).slice(limit);
     await db
       .update(agentRuns)
       .set({
         status: "finished",
         finishedAt: new Date(),
-        metrics: { limit, count: created.length, failures: failures.length },
+        metrics: {
+          limit,
+          trigger: kind,
+          count: created.length,
+          failures: failures.length,
+          failure_items: failures.slice(0, 10),
+          staged: [
+            ...fresh.map((h) => ({
+              title: h.title,
+              url: h.url,
+              trigger: kind,
+              processed: !failedTitles.has(h.title),
+            })),
+            ...dropped.slice(0, 20).map((h) => ({
+              title: h.title,
+              url: h.url,
+              trigger: kind,
+              processed: false,
+            })),
+          ],
+        },
       })
       .where(eq(agentRuns.id, runId));
     return { count: created.length, proposals: created, failures, runId };

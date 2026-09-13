@@ -14,12 +14,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # Rotating trigger: week number selects which monitoring trigger kind
-      # this Monday covers (facility → funding → acquisition → …), so all 9
-      # trigger kinds get covered roughly every 9 weeks.
+      # this Monday covers, so all 14 kinds get covered roughly every quarter.
       - name: Scan announcements (weekly x3, rotating trigger)
         run: |
-          TRIGGERS="facility funding acquisition partnership product_launch earnings leadership publication regulatory"
-          IDX=$(( $(date +%V) % 9 ))
+          TRIGGERS="facility facility_opening capacity_expansion funding acquisition ipo partnership product_launch earnings leadership publication regulatory patent production"
+          IDX=$(( $(date +%V) % 14 ))
           TRIGGER=$(echo $TRIGGERS | cut -d' ' -f$((IDX + 1)))
           echo "trigger=$TRIGGER"
           curl -f --max-time 2400 -X POST "https://api.aintonlyai.world/api/v1/agents/announcements/scan" \
