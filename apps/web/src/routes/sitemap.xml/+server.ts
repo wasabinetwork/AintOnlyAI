@@ -16,7 +16,7 @@ export const GET: RequestHandler = async ({ fetch }) => {
     results.push(...page.results);
     if (page.results.length < 200) break;
   }
-  const sections = ["", "/search", "/directory", "/screener", "/compare", "/metrics", "/status", "/api-docs", "/export"];
+  const sections = ["", "/search", "/directory", "/ecosystem", "/screener", "/compare", "/metrics", "/status", "/api-docs", "/export"];
   const xml = [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
