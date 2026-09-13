@@ -154,8 +154,6 @@ const doc = {
     "/agents/lowconf/scan": { post: { summary: "Re-research low-confidence rows (research tier)", security: [{ apiKey: [] }], responses: { "200": { description: "OK" } } } },
     "/agents/conflicts/recheck": { post: { summary: "Counter-evidence for conflicts (research tier)", security: [{ apiKey: [] }], responses: { "200": { description: "OK" } } } },
     "/agents/monitored/recheck": { post: { summary: "Re-verify watched publishes (research tier)", security: [{ apiKey: [] }], responses: { "200": { description: "OK" } } } },
-    "/agents/enrich": { post: { summary: "Enrichment → proposal (research tier)", security: [{ apiKey: [] }], responses: { "202": { description: "Proposal created" } } } },
-    "/agents/enrich-backlog": { post: { summary: "Enrich tag-less entities (research tier)", security: [{ apiKey: [] }], responses: { "200": { description: "OK" } } } },
     "/agent-runs": { get: { summary: "Runs (research-tier key required)", security: [{ apiKey: [] }], responses: { "200": { description: "OK" }, "401": { description: "Unauthorized" } } } },
     "/agent-runs/{id}/trace": { get: { summary: "Run → proposal → verdict → publish join (research tier)", security: [{ apiKey: [] }], parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "OK" }, "404": { description: "Not found" } } } },
     "/agents/adjacency/reconcile": { post: { summary: "Recompute stored adjacency scores (admin)", security: [{ apiKey: [] }, { bearer: [] }], responses: { "200": { description: "Checked + changed" } } } },
