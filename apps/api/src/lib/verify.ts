@@ -306,11 +306,18 @@ export async function verifyProposal(proposalId: string): Promise<VerificationRe
         "the,a,an,and,or,of,to,in,on,for,with,by,from,as,at,is,are,was,were,be,been,has,have,had,its,it,this,that,these,those,which,who,will,would,can,could,should,than,then,also,into,over,under,more,most,new,announced,said,ceo,inc,corp,company".split(","),
       );
       const pool = evidencePool.toLowerCase();
+      // Stem-insensitive match: "released" matches "releases" via suffix
+      // stripping + 6-char prefix fallback (tripwire, not proof).
+      const hit = (w: string) =>
+        pool.includes(w) ||
+        (w.endsWith("s") && pool.includes(w.slice(0, -1))) ||
+        (w.endsWith("ed") && pool.includes(w.slice(0, -2))) ||
+        pool.includes(w.slice(0, 6));
       const suspect: number[] = [];
       claims.forEach((c, i) => {
         const words = [...new Set(String(c.statement ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").split(" ").filter((w) => w.length > 4 && !STOP.has(w)))];
         if (words.length === 0) return;
-        const hits = words.filter((w) => pool.includes(w)).length;
+        const hits = words.filter(hit).length;
         if (hits < 2 && hits / words.length < 0.3) suspect.push(i);
       });
       checks.push({
