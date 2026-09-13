@@ -51,7 +51,7 @@ export async function claimJob(types?: string[]): Promise<typeof agentJobs.$infe
       WHERE id = (
         SELECT id FROM agent_jobs
         WHERE status = 'queued'
-        ${types?.length ? sql`AND type = ANY(${types})` : sql``}
+        ${types?.length ? sql`AND type = ANY(${types}::text[])` : sql``}
         ORDER BY created_at ASC LIMIT 1
       )
       RETURNING *`,

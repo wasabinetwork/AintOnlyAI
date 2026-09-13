@@ -140,7 +140,17 @@ export async function scanReleases(limit = 5): Promise<AnnouncementResult> {
     }
     await db
       .update(agentRuns)
-      .set({ status: "finished", finishedAt: new Date(), metrics: { limit, count: created.length, failures: failures.length, failure_items: failures.slice(0, 10) } })
+      .set({
+        status: "finished",
+        finishedAt: new Date(),
+        metrics: {
+          limit,
+          count: created.length,
+          failures: failures.length,
+          failure_items: failures.slice(0, 10),
+          proposal_ids: created.map((c) => c.proposalId),
+        },
+      })
       .where(eq(agentRuns.id, runId));
     return { count: created.length, proposals: created, failures, runId };
   } catch (err) {
@@ -368,6 +378,7 @@ export async function scanAnnouncements(
           count: created.length,
           failures: failures.length,
           failure_items: failures.slice(0, 10),
+          proposal_ids: created.map((c) => c.proposalId),
           staged: [
             ...fresh.map((h) => ({
               title: h.title,
