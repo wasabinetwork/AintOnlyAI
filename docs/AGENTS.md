@@ -165,8 +165,9 @@ Calculated v1 (`apps/api/src/lib/adjacency.ts`, never hand-assigned):
 0.15·category-weight + 0.10·freshness (90d) + 0.10·growth (change-events/30d)`,
 0–100. Recomputed on every materialize touching the entity (bounded, writes
 only on change, each change a change-event) plus nightly
-`POST /agents/adjacency/reconcile`. Tier thresholds (≥85 weekly / ≥70 monthly /
-else quarterly) unchanged. `GET /entities/:slug?explain=1` returns the full
+`POST /agents/adjacency/reconcile`. Tier thresholds recalibrated to the
+computed distribution (top ~90, median ~27): ≥60 weekly / ≥40 monthly / else
+quarterly. `GET /entities/:slug?explain=1` returns the full
 breakdown (components + weights + formula version) — the score is never a
 black box; the entity page has a "why?" toggle rendering it.
 

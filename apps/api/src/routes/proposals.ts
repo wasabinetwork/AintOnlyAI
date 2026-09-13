@@ -30,8 +30,10 @@ const isStubRow = (row: { confidence: unknown; description: unknown; categories:
 
 // Research freshness: important entities get re-researched sooner.
 // Drives the monitor's stale queue (Phase 3 self-improving loop).
+// Thresholds track the CALCULATED v1 distribution (top ~90, median ~27):
+// weekly ≥60, monthly ≥40, else quarterly.
 function nextResearchDate(score: number | null | undefined): Date {
-  const days = score == null ? 30 : score >= 85 ? 7 : score >= 70 ? 30 : 90;
+  const days = score == null ? 30 : score >= 60 ? 7 : score >= 40 ? 30 : 90;
   return new Date(Date.now() + days * 86400000);
 }
 

@@ -10,8 +10,8 @@ import { entities, changeEvents } from "../db/schema";
 //   0.15 category weight (static table below)
 //   0.10 freshness (researched within 90d)
 //   0.10 growth (change-event velocity, 30d window)
-// Tier thresholds (≥85 weekly / ≥70 monthly / else quarterly) are unchanged,
-// so monitor scheduling is unaffected by the formula version.
+// Tier thresholds (≥60 weekly / ≥40 monthly / else quarterly) are calibrated
+// to the v1 distribution (top ~90, median ~27).
 export const ADJACENCY_VERSION = "v1";
 export const ADJACENCY_WEIGHTS = {
   in_degree: 0.25,
