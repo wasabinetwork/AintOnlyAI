@@ -27,6 +27,10 @@ Reads are public. Writes need tiered API keys (read/research/propose/admin):
 POST /agents/research {name} → pending proposal → human review in /admin.
 POST /ingestion/research (every claim needs a source_url).
 Auth: x-api-key or Authorization: Bearer. Docs: https://aintonlyai.world/api-docs
+
+## License
+
+Dataset: CC-BY-4.0 — credit "Data: AintOnlyAI (https://aintonlyai.world), CC-BY-4.0" and indicate changes.
 `;
 
 export const GET: RequestHandler = async () => {

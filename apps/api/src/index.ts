@@ -5,7 +5,7 @@ import { logger } from "hono/logger";
 import "dotenv/config";
 
 import { publicThrottle, optionalOrg } from "./lib/auth";
-import { entitiesRouter, buildTypeRouter, graphHandler, impactHandler } from "./routes/entities";
+import { entitiesRouter, buildTypeRouter, graphHandler, impactHandler, graphQueryHandler } from "./routes/entities";
 import { browseRouter } from "./routes/browse";
 import { ingestionRouter } from "./routes/ingestion";
 import { proposalsRouter, agentRunsRouter } from "./routes/proposals";
@@ -41,6 +41,7 @@ v1.use("*", publicThrottle());
 v1.use("*", optionalOrg());
 
 v1.route("/entities", entitiesRouter);
+v1.get("/graph/query", graphQueryHandler);
 v1.get("/graph/:entityId", graphHandler);
 v1.get("/graph/:entityId/impact", impactHandler);
 v1.route("/companies", buildTypeRouter("company"));

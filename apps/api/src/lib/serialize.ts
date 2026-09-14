@@ -12,9 +12,12 @@ function iso(v: unknown): string | null {
   return String(v);
 }
 
+export const DATASET_LICENSE = "CC-BY-4.0 (Data: AintOnlyAI https://aintonlyai.world)";
+
 export function serializeEntity(e: EntityRow) {
   return {
     id: e.id,
+    license: DATASET_LICENSE,
     type: e.type,
     name: e.name,
     slug: e.slug,

@@ -13,7 +13,8 @@ const doc = {
     title: "AintOnlyAI API",
     version: "0.1.0",
     description:
-      "Agent-native knowledge graph of AI infrastructure. Reads are public; writes are tiered (read/research/propose/admin).",
+      "Agent-native knowledge graph of AI infrastructure. Reads are public; writes are tiered (read/research/propose/publish/admin). Dataset: CC-BY-4.0 — credit \"Data: AintOnlyAI (https://aintonlyai.world), CC-BY-4.0\".",
+    license: { name: "CC-BY-4.0", url: "https://creativecommons.org/licenses/by/4.0/" },
   },
   servers: [{ url: "https://api.aintonlyai.world/api/v1" }],
   components: {
@@ -158,6 +159,16 @@ const doc = {
     "/agents/adjacency/reconcile": { post: { summary: "Recompute stored adjacency scores (admin)", security: [{ apiKey: [] }, { bearer: [] }], responses: { "200": { description: "Checked + changed" } } } },
     "/agents/criticality/reconcile": { post: { summary: "Recompute stored criticality scores (admin)", security: [{ apiKey: [] }, { bearer: [] }], responses: { "200": { description: "Checked + changed" } } } },
     "/graph/{entityId}/impact": { get: { summary: "Removal simulation + criticality breakdown", parameters: [{ name: "entityId", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "OK" }, "404": { description: "Not found" } } } },
+    "/graph/query": { get: { summary: "Multi-root hop-window graph query + benefit rank", parameters: [{ name: "roots", in: "query", required: true, schema: { type: "string" } }, { name: "dir", in: "query", schema: { type: "string" } }, { name: "depth_min", in: "query", schema: { type: "integer" } }, { name: "depth_max", in: "query", schema: { type: "integer" } }, { name: "has_ticker", in: "query", schema: { type: "string" } }, { name: "rank", in: "query", schema: { type: "string" } }], responses: { "200": { description: "Nodes + edges + evidence" }, "400": { description: "No roots" } } } },
+    "/browse/bottlenecks": { get: { summary: "Queryable criticality (category, dependents, substitutes)", responses: { "200": { description: "OK" } } } },
+    "/browse/substitutes": { get: { summary: "2-hop substitution join (technology=)", responses: { "200": { description: "OK" }, "400": { description: "No technology" } } } },
+    "/browse/screener": { get: { summary: "Server-side screen (sort, csv)", responses: { "200": { description: "OK" } } } },
+    "/agents/ask": { post: { summary: "NL reasoning → operator + cited answer (research tier)", security: [{ apiKey: [] }], responses: { "200": { description: "Answered" } } } },
+    "/agents/analyses": { post: { summary: "Save analysis (research tier)", security: [{ apiKey: [] }], responses: { "201": { description: "Saved" } } } },
+    "/agents/watchlists": {
+      get: { summary: "List watchlists (research tier)", security: [{ apiKey: [] }], responses: { "200": { description: "OK" } } },
+      post: { summary: "Save watchlist (research tier)", security: [{ apiKey: [] }], responses: { "201": { description: "Saved" } } },
+    },
     "/entities/{id}/evidence": { get: { summary: "Evidence breakdown (quality, independence, recency, agreement)", parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "OK" }, "404": { description: "Not found" } } } },
     "/browse/freshness/backfill": { post: { summary: "Repair NULL research timestamps (admin)", security: [{ apiKey: [] }, { bearer: [] }], responses: { "200": { description: "OK" } } } },
     "/ingestion/research": {

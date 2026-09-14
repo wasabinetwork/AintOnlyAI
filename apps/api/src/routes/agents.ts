@@ -282,6 +282,108 @@ agentsRouter.post("/jobs/run-next", agentAuth("research", { cost: 10 }), async (
   }
 });
 
+// Natural-language reasoning (§42): question → operator → cited answer.
+agentsRouter.post(
+  "/ask",
+  agentAuth("research", { cost: 10 }),
+  zValidator("json", z.object({ question: z.string().min(4).max(500) })),
+  async (c) => {
+    try {
+      const { question } = c.req.valid("json");
+      const { askQuestion } = await import("../lib/ask");
+      const result = await askQuestion(question);
+      return c.json({ ...result, status: "answered" }, 200);
+    } catch (err) {
+      return c.json({ error: "ask_failed", detail: String(err) }, 500);
+    }
+  },
+);
+
+// Saved analyses (§42 reuse): store {op, params}, refresh re-runs live.
+agentsRouter.post(
+  "/analyses",
+  agentAuth("research"),
+  zValidator("json", z.object({ title: z.string().min(1).max(200), op: z.string().min(1), params: z.record(z.any()).default({}) })),
+  async (c) => {
+    const { title, op, params } = c.req.valid("json");
+    if (!["upstream", "benefit", "bottleneck", "substitute", "search"].includes(op)) {
+      return c.json({ error: "unknown op" }, 400);
+    }
+    const { saveAnalysis } = await import("../lib/ask");
+    const r = await saveAnalysis(title, op as any, params);
+    return c.json({ ...r, status: "saved" }, 201);
+  },
+);
+
+agentsRouter.post("/analyses/:id/refresh", agentAuth("research"), async (c) => {
+  const id = c.req.param("id");
+  if (!id) return c.json({ error: "missing id" }, 400);
+  try {
+    const { refreshAnalysis } = await import("../lib/ask");
+    return c.json({ id, result: await refreshAnalysis(id) }, 200);
+  } catch (e: any) {
+    return c.json({ error: e?.message ?? "failed" }, e?.status ?? 500);
+  }
+});
+
+// Watchlists (§42 reuse): named entity/category sets + their recent events.
+agentsRouter.post(
+  "/watchlists",
+  agentAuth("research"),
+  zValidator("json", z.object({ name: z.string().min(1).max(200), entity_ids: z.array(z.string()).default([]), category: z.string().optional() })),
+  async (c) => {
+    const body = c.req.valid("json");
+    const { db } = await import("../db");
+    const { watchlists } = await import("../db/schema");
+    const [row] = await db
+      .insert(watchlists)
+      .values({ name: body.name, entityIds: body.entity_ids.slice(0, 100), category: body.category ?? null })
+      .returning({ id: watchlists.id });
+    return c.json({ id: row.id, status: "saved" }, 201);
+  },
+);
+
+agentsRouter.get("/watchlists", agentAuth("research"), async (c) => {
+  const { db } = await import("../db");
+  const { watchlists } = await import("../db/schema");
+  const rows = await db.select().from(watchlists).limit(100);
+  return c.json({ count: rows.length, results: rows });
+});
+
+agentsRouter.get("/watchlists/:id/events", agentAuth("research"), async (c) => {
+  const id = c.req.param("id");
+  if (!id) return c.json({ error: "missing id" }, 400);
+  const { db } = await import("../db");
+  const { watchlists, events, entities } = await import("../db/schema");
+  const { eq, sql, desc, or } = await import("drizzle-orm");
+  const [wl] = await db.select().from(watchlists).where(eq(watchlists.id, id)).limit(1);
+  if (!wl) return c.json({ error: "not found" }, 404);
+  const ids = (wl.entityIds ?? []) as string[];
+  let catIds: string[] = [];
+  if (wl.category) {
+    const catRows = await db
+      .select({ id: entities.id })
+      .from(entities)
+      .where(sql`${entities.categories} @> to_jsonb(ARRAY[${wl.category}])`)
+      .limit(200);
+    catIds = catRows.map((r) => r.id);
+  }
+  const all = [...new Set([...ids, ...catIds])].slice(0, 300);
+  if (!all.length) return c.json({ count: 0, results: [] });
+  const rows = await db
+    .select()
+    .from(events)
+    .where(
+      or(
+        sql`${events.entityId} IN ${all}`,
+        sql`${events.payload}::text LIKE ANY (SELECT '%' || unnest || '%' FROM unnest(${all}::text[]))`,
+      ),
+    )
+    .orderBy(desc(events.createdAt))
+    .limit(50);
+  return c.json({ count: rows.length, results: rows });
+});
+
 agentsRouter.get("/status", (c) => {
   return c.json({
     search_provider: searchProvider(),

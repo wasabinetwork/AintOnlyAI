@@ -39,6 +39,8 @@ export const GET: RequestHandler = async ({ params, fetch }) => {
     const ld = {
       "@context": "https://schema.org",
       "@type": SCHEMA_TYPE[e.type] ?? "Thing",
+      license: "https://creativecommons.org/licenses/by/4.0/",
+      creditText: "Data: AintOnlyAI (https://aintonlyai.world), CC-BY-4.0",
       identifier: e.id,
       name: e.name,
       description: e.description,

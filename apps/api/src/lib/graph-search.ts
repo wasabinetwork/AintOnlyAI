@@ -296,6 +296,27 @@ export async function runSearch(p: SearchParams) {
   SEARCH_TELEMETRY.queries++;
   SEARCH_TELEMETRY.totalMs += ms;
   SEARCH_TELEMETRY.last = { q, count: total, ms };
+  // Persistent log (usage → research loop). Fire-and-forget, table may not
+  // exist pre-migration.
+  if (q) {
+    void (async () => {
+      try {
+        const { queryLogs } = await import("../db/schema");
+        await db.insert(queryLogs).values({
+          q: q.slice(0, 200),
+          filters: {
+            type: p.type ?? null,
+            category: p.category ?? null,
+            sort: p.sort ?? "relevance",
+          },
+          count: total,
+          ms,
+        });
+      } catch {
+        // logging never breaks search
+      }
+    })();
+  }
   return {
     count: total,
     results: flat,

@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { eq, and, sql, desc, inArray } from "drizzle-orm";
+import { eq, and, or, sql, desc, inArray } from "drizzle-orm";
 import { db } from "../db";
 import { entities, relationships, claims, sources, changeEvents, metricSnapshots, events } from "../db/schema";
 import { agentAuth } from "../lib/auth";
@@ -320,6 +320,148 @@ browseRouter.post("/embeddings/backfill", agentAuth("publish"), async (c) => {
   return c.json({ checked: rows.length, updated, failures: failures.slice(0, 10) });
 });
 
+// GET /api/v1/browse/bottlenecks (§42 Q2) — the stored disappearance score
+// made queryable: filter by category, minimum downstream dependents, and
+// maximum substitutes; sorted by criticality. Thin wrapper over stored
+// criticality_score + live COMPETES_WITH degree + dependent counts.
+// (The legacy /browse/criticality heuristic stays for compat; v2 stored
+// score is the documented ranking.)
+export interface BottleneckParams {
+  category?: string;
+  minDependents?: number;
+  maxSubstitutes?: number | null;
+  limit?: number;
+}
+
+export async function runBottlenecks(p: BottleneckParams) {
+  const category = p.category;
+  const minDep = Math.max(p.minDependents ?? 0, 0);
+  const maxSubN = p.maxSubstitutes ?? null;
+  const limit = Math.min(p.limit ?? 20, 100);
+  const rows = await db.execute(sql`
+    SELECT e.id, e.slug, e.name, e.type, e.country, e.ticker, e.criticality_score,
+      (SELECT COUNT(DISTINCT r.subject_id) FROM relationships r WHERE r.object_id = e.id) AS dependents,
+      (SELECT COUNT(*) FROM relationships r WHERE r.predicate = 'COMPETES_WITH' AND (r.subject_id = e.id OR r.object_id = e.id)) AS substitutes
+    FROM entities e
+    WHERE e.status <> 'deleted' AND e.visibility = 'public'
+      AND e.criticality_score IS NOT NULL
+      ${category ? sql`AND e.categories @> to_jsonb(ARRAY[${category}])` : sql``}
+    ORDER BY e.criticality_score DESC NULLS LAST LIMIT 200`);
+  let list = (((rows as any).rows ?? rows) as any[]).map((r) => ({
+    ...r,
+    dependents: Number(r.dependents ?? 0),
+    substitutes: Number(r.substitutes ?? 0),
+  }));
+  list = list.filter((r) => r.dependents >= minDep && (maxSubN == null || r.substitutes <= maxSubN));
+  return { count: list.length, results: list.slice(0, limit) };
+}
+
+browseRouter.get("/bottlenecks", async (c) => {
+  const maxSub = c.req.query("max_substitutes");
+  return c.json(
+    await runBottlenecks({
+      category: c.req.query("category"),
+      minDependents: Math.max(Number(c.req.query("min_dependents") ?? 0) || 0, 0),
+      maxSubstitutes: maxSub === undefined || maxSub === "" ? null : Math.max(Number(maxSub) || 0, 0),
+      limit: Math.min(Number(c.req.query("limit") ?? 20) || 20, 100),
+    }),
+  );
+});
+
+// GET /api/v1/browse/substitutes (§42 Q4) — 2-hop substitution join for a
+// technology: producers (DEVELOPS/ENABLES/MANUFACTURES X), competing
+// producers + competing tech (COMPETES_WITH), and labs working on X.
+// Tech-COMPETES_WITH documents substitution intent (no SUBSTITUTES_FOR
+// predicate — same relation, tech scope).
+export async function runSubstitutes(techIn: string) {
+  const tech = techIn.toLowerCase().trim();
+  if (!tech) throw Object.assign(new Error("technology=slug required"), { status: 400 });
+  const [t] = await db
+    .select()
+    .from(entities)
+    .where(or(eq(entities.id, tech), eq(entities.slug, tech)))
+    .limit(1);
+  if (!t) throw Object.assign(new Error("technology not found"), { status: 404 });
+  const rels = await db
+    .select()
+    .from(relationships)
+    .where(or(eq(relationships.subjectId, t.id), eq(relationships.objectId, t.id)))
+    .limit(200);
+  const ids = [...new Set(rels.flatMap((r) => [r.subjectId, r.objectId]).filter(Boolean) as string[])].filter(
+    (id) => id !== t.id,
+  );
+  const nodes = ids.length
+    ? await db.select().from(entities).where(sql`${entities.id} IN ${ids}`)
+    : [];
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const rel = (r: (typeof rels)[number], otherId: string | null) =>
+    otherId && byId.get(otherId)
+      ? { ...serializeRelationship(r), other: serializeEntity(byId.get(otherId)!) }
+      : null;
+  const producers = rels
+    .filter((r) => ["DEVELOPS", "ENABLES", "MANUFACTURES"].includes(r.predicate ?? "") && r.objectId === t.id)
+    .map((r) => rel(r, r.subjectId))
+    .filter(Boolean);
+  const competing = rels
+    .filter((r) => r.predicate === "COMPETES_WITH")
+    .map((r) => rel(r, r.subjectId === t.id ? r.objectId : r.subjectId))
+    .filter(Boolean);
+  const labs = nodes
+    .filter((n) => ["research_lab", "university"].includes(n.type))
+    .map(serializeEntity);
+  return {
+    technology: serializeEntity(t),
+    producers,
+    competing,
+    labs,
+    note: "COMPETES_WITH on tech nodes documents substitution intent.",
+  };
+}
+
+browseRouter.get("/substitutes", async (c) => {
+  try {
+    return c.json(await runSubstitutes(c.req.query("technology") ?? ""));
+  } catch (e: any) {
+    return c.json({ error: e?.message ?? "failed" }, e?.status ?? 500);
+  }
+});
+
+// GET /api/v1/browse/screener (§42 server-side screen): category filter,
+// sort by adjacency/criticality/dependents, verified-share + substitutes
+// columns, JSON or CSV (?format=csv).
+browseRouter.get("/screener", async (c) => {
+  const category = c.req.query("category");
+  const sortRaw = c.req.query("sort");
+  const sort = sortRaw === "criticality" || sortRaw === "dependents" ? sortRaw : "adjacency";
+  const limit = Math.min(Number(c.req.query("limit") ?? 200) || 200, 500);
+  const format = c.req.query("format") ?? "json";
+  const rows = await db.execute(sql`
+    SELECT e.id, e.slug, e.name, e.type, e.country, e.ticker, e.ai_adjacency_score, e.criticality_score,
+      (SELECT COUNT(DISTINCT r.subject_id) FROM relationships r WHERE r.object_id = e.id) AS dependents,
+      (SELECT COUNT(*) FROM relationships r WHERE r.predicate = 'COMPETES_WITH' AND (r.subject_id = e.id OR r.object_id = e.id)) AS substitutes,
+      (SELECT COUNT(*) FILTER (WHERE verified = true)::int FROM claims cl WHERE cl.subject_entity_id = e.id)::float / NULLIF((SELECT COUNT(*) FROM claims cl2 WHERE cl2.subject_entity_id = e.id), 0) AS verified_share
+    FROM entities e
+    WHERE e.status <> 'deleted' AND e.visibility = 'public'
+      ${category ? sql`AND e.categories @> to_jsonb(ARRAY[${category}])` : sql``}
+    ORDER BY ${sort === "criticality" ? sql`e.criticality_score DESC NULLS LAST` : sort === "dependents" ? sql`dependents DESC` : sql`e.ai_adjacency_score DESC NULLS LAST`}
+    LIMIT ${limit}`);
+  const list = (((rows as any).rows ?? rows) as any[]).map((r) => ({
+    ...r,
+    dependents: Number(r.dependents ?? 0),
+    substitutes: Number(r.substitutes ?? 0),
+    verified_share: r.verified_share != null ? Number(r.verified_share) : null,
+  }));
+  if (sort === "dependents") list.sort((a, b) => b.dependents - a.dependents);
+  if (format === "csv") {
+    const head = "slug,name,type,country,ticker,adjacency,criticality,dependents,substitutes,verified_share";
+    const cell = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const lines = [head, ...list.map((r) => [r.slug, r.name, r.type, r.country, r.ticker, r.ai_adjacency_score, r.criticality_score, r.dependents, r.substitutes, r.verified_share].map(cell).join(","))];
+    c.header("content-type", "text/csv");
+    return c.text(lines.join("\n"));
+  }
+  return c.json({ count: list.length, sort, results: list });
+});
+
 // GET /api/v1/category-growth?window=30d — new entities per category inside
 // the window, fastest-growing first (PRD §38 homepage block).
 browseRouter.get("/category-growth", async (c) => {
@@ -491,6 +633,22 @@ browseRouter.get("/changelog", async (c) => {
   }
 });
 
+// Zero-hit query queue (§42 usage→research loop): recent distinct queries
+// that returned nothing — discovery fuel. Empty when logging is young.
+async function zeroHitQueue(sample: number): Promise<Record<string, unknown>> {
+  try {
+    const r = (await db.execute(sql`
+      SELECT q, COUNT(*)::int AS n, MAX(created_at) AS last
+      FROM query_logs WHERE count = 0 AND created_at > NOW() - INTERVAL '7 days'
+      GROUP BY q ORDER BY n DESC, last DESC LIMIT ${sample}
+    `)) as any;
+    const rows = (r.rows ?? r) as { q: string; n: number; last: string }[];
+    return { zero_hit_queries: { count: rows.length, sample: rows } };
+  } catch {
+    return { zero_hit_queries: { count: 0, sample: [] } };
+  }
+}
+
 // GET /api/v1/queues — research queues driving the monitor (PRD §26)
 browseRouter.get("/queues", async (c) => {
   const sample = Math.min(Number(c.req.query("limit") ?? 10), 50);
@@ -621,6 +779,7 @@ browseRouter.get("/queues", async (c) => {
     unverified_claims: { count: Number(unverCount[0]?.count ?? 0), sample: unverSample },
     conflicting_sources: { count: Number(confCount[0]?.count ?? 0), sample: confSample },
     duplicates: { count: dupePairs.length, sample: dupePairs.slice(0, sample) },
+    ...(await zeroHitQueue(sample)),
     new_entities: { count: newEnt.length, sample: newEnt },
     new_events: { count: newEvents.length, sample: newEvents },
     new_technologies: { count: newTech.length, sample: newTech },
@@ -640,6 +799,24 @@ browseRouter.get("/queues", async (c) => {
 // algebraically cancels, so v1 is blind to curation); v2 is the stub-proof
 // revision (researched × verified_share × capped orphan-penalized
 // connectivity × SLA freshness). The dashboard leads with v2.
+async function historyDepth(): Promise<{
+  history_transitions: number;
+  entities_with_history: number;
+}> {
+  try {
+    const r = (await db.execute(sql`
+      SELECT COUNT(*)::int AS transitions, COUNT(DISTINCT entity_id)::int AS entities FROM change_events
+    `)) as any;
+    const row = (r.rows ?? r)[0] ?? {};
+    return {
+      history_transitions: Number(row.transitions ?? 0),
+      entities_with_history: Number(row.entities ?? 0),
+    };
+  } catch {
+    return { history_transitions: 0, entities_with_history: 0 };
+  }
+}
+
 async function computeMetrics(period: number) {
   await ensureSchemaColumns();
   const one = async <T>(s: ReturnType<typeof sql>): Promise<T> => {
@@ -739,6 +916,10 @@ async function computeMetrics(period: number) {
       avg_relationships: total ? relTotal / total : 0,
       relationships: relTotal,
       orphans,
+      // Compounding deltas (§43): connection density + validation share are
+      // the moat's vital signs; history depth shows temporal coverage.
+      density: total ? relTotal / total : 0,
+      verified_share: totalClaims ? verifiedClaims / totalClaims : 0,
     },
     freshness: { in_target: freshCount, pct: freshFrac },
     freshness_sla: {
@@ -761,6 +942,9 @@ async function computeMetrics(period: number) {
       sources_hashed: Number(audit.hashed),
       sources_hashed_pct: Number(audit.srctotal) ? Number(audit.hashed) / Number(audit.srctotal) : 0,
       proposals_with_conflicts: Number(audit.conflicts),
+      // History depth (§43 compounding): total transitions + entities with
+      // any recorded history — the temporal moat, measurable.
+      ...(await historyDepth()),
     },
     confidence: { entities_avg: Number(ent.avg_conf), claims_avg: Number(clm.avg_conf) },
     review: {
@@ -962,6 +1146,19 @@ export async function ensureSchemaColumns() {
   `);
   await db.execute(sql`
     UPDATE api_keys SET agent_id = 'agent-' || substr(id::text, 1, 8) WHERE agent_id IS NULL
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS query_logs (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      q TEXT NOT NULL,
+      filters JSONB NOT NULL DEFAULT '{}',
+      count INTEGER NOT NULL DEFAULT 0,
+      ms INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await db.execute(sql`
+    CREATE INDEX IF NOT EXISTS query_logs_created_idx ON query_logs (created_at DESC)
   `);
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS key_requests (

@@ -216,6 +216,29 @@ export const organizations = pgTable("organizations", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+// Watchlists (§42 reuse + §41 alerts): named sets of entities/categories
+// with an events view. Webhook delivery stays generic; this is the
+// user-scoped query side.
+export const watchlists = pgTable("watchlists", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  name: text("name").notNull(),
+  entityIds: jsonb("entity_ids").$type<string[]>().notNull().default([]),
+  category: text("category"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Persistent query log (§42): every graph-search request (fire-and-forget).
+// Zero-hit queries feed the discovery queue — usage closes the loop into
+// research priorities.
+export const queryLogs = pgTable("query_logs", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  q: text("q").notNull(),
+  filters: jsonb("filters").$type<Record<string, unknown>>().notNull().default({}),
+  count: integer("count").notNull().default(0),
+  ms: integer("ms").notNull().default(0),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 // Self-serve key requests (§35 onboarding): public request → owner approves
 // (issues a Developer-tier key) or rejects. Plaintext key shown once.
 export const keyRequests = pgTable("key_requests", {

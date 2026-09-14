@@ -489,6 +489,156 @@ entitiesRouter.get("/:id/metrics/history", async (c) => {
   });
 });
 
+// GET /api/v1/graph/query — structured multi-hop reasoning (§42):
+// roots[]=slugs (multi-root union), dir, depth_min..depth_max hop window,
+// predicates[] (ordered path or set), node filters (category/type/has_ticker
+// pushed INTO the traversal), hop distance + path per node, optional
+// benefit ranking (ai_revenue_exposure + adjacency + ticker) with bundled
+// evidence (top claims+sources per node).
+// Q3 answered in one call: roots=<hyperscalers>&dir=incoming&depth_min=2&
+// depth_max=4&has_ticker=1. Q1: roots=<hyperscaler>&rank=benefit.
+export interface GraphQueryOpts {
+  roots: string[];
+  dir?: "incoming" | "outgoing" | "both";
+  depthMin?: number;
+  depthMax?: number;
+  predicates?: string[];
+  category?: string | null;
+  type?: string | null;
+  hasTicker?: boolean;
+  rank?: "distance" | "benefit";
+}
+
+export async function runGraphQuery(o: GraphQueryOpts) {
+  const rootSlugs = o.roots.map((s) => s.trim().toLowerCase()).filter(Boolean).slice(0, 8);
+  if (!rootSlugs.length) throw Object.assign(new Error("roots required (max 8)"), { status: 400 });
+  const found = await db
+    .select({ id: entities.id, slug: entities.slug })
+    .from(entities)
+    .where(sql`${entities.id} IN ${rootSlugs} OR ${entities.slug} IN ${rootSlugs}`);
+  if (!found.length) throw Object.assign(new Error("no roots found"), { status: 404 });
+  const rootIds = [...new Set(found.map((r) => r.id))];
+  const dir = o.dir === "outgoing" ? "outgoing" : o.dir === "both" ? "both" : "incoming";
+  const dMax = Math.min(Math.max(o.depthMax ?? 4, 1), 6);
+  const dMin = Math.min(Math.max(o.depthMin ?? 0, 0), dMax);
+  const preds = (o.predicates ?? []).filter((p) => (PREDICATES as readonly string[]).includes(p));
+  const category = o.category ?? null;
+  const type = o.type ?? null;
+  const hasTicker = o.hasTicker ?? false;
+  const rank = o.rank === "benefit" ? "benefit" : "distance";
+
+  type WEdge = { subject_id: string; predicate: string; object_id: string; depth: number; path: string[] };
+  const run = async (incoming: boolean) => {
+    const joinCol = incoming ? sql`r.object_id = g.node_id` : sql`r.subject_id = g.node_id`;
+    const nextCol = incoming ? sql`r.subject_id` : sql`r.object_id`;
+    const base = incoming
+      ? sql`SELECT subject_id, predicate, object_id, 1 AS depth, ARRAY[subject_id, object_id] AS path, object_id AS node_id FROM relationships WHERE object_id = ANY(${rootIds})`
+      : sql`SELECT subject_id, predicate, object_id, 1 AS depth, ARRAY[subject_id, object_id] AS path, subject_id AS node_id FROM relationships WHERE subject_id = ANY(${rootIds})`;
+    const step = sql`SELECT r.subject_id, r.predicate, r.object_id, g.depth + 1, (g.path || ${nextCol}), ${nextCol} FROM relationships r JOIN g ON ${joinCol} WHERE g.depth < ${dMax} AND NOT (${nextCol} = ANY(g.path))`;
+    const rows = await db.execute<WEdge>(sql`
+      WITH RECURSIVE g AS (${base} UNION ${step})
+      SELECT subject_id, predicate, object_id, depth, path FROM g
+    `);
+    return ((rows as any).rows ?? rows) as WEdge[];
+  };
+  let collected: WEdge[] =
+    dir === "both" ? [...(await run(false)), ...(await run(true))] : await run(dir === "incoming");
+  if (preds.length) collected = collected.filter((e) => preds.includes(e.predicate));
+  // Per-node: min distance + first path. Roots at distance 0.
+  const dist = new Map<string, { distance: number; path: string[] }>();
+  for (const id of rootIds) dist.set(id, { distance: 0, path: [id] });
+  const seenE = new Set<string>();
+  const edges: { subject_id: string; predicate: string; object_id: string }[] = [];
+  for (const e of collected) {
+    const key = `${e.subject_id}|${e.predicate}|${e.object_id}`;
+    if (seenE.has(key)) continue;
+    seenE.add(key);
+    edges.push({ subject_id: e.subject_id, predicate: e.predicate, object_id: e.object_id });
+    for (const nid of [e.subject_id, e.object_id]) {
+      const cur = dist.get(nid);
+      if (!cur || e.depth < cur.distance) dist.set(nid, { distance: e.depth, path: e.path ?? [] });
+    }
+  }
+  const ids = [...dist.keys()].filter((id) => (dist.get(id)?.distance ?? 0) >= dMin);
+  const allNodes = ids.length
+    ? await db.select().from(entities).where(sql`${entities.id} IN ${ids}`)
+    : [];
+  const nodes = allNodes.filter((n) => {
+    if (category && !(n.categories ?? []).includes(category) && !rootIds.includes(n.id)) return false;
+    if (type && n.type !== type) return false;
+    if (hasTicker && !n.ticker) return false;
+    if (n.status === "deleted" && !rootIds.includes(n.id)) return false;
+    return true;
+  });
+  const kept = new Set(nodes.map((n) => n.id));
+  const keptEdges = edges.filter((e) => kept.has(e.subject_id) && kept.has(e.object_id)).slice(0, 500);
+  // Benefit ranking (Q1): revenue-exposure evidence + adjacency + listing.
+  let ranked = nodes.map((n) => {
+    const m = (n.metrics ?? {}) as Record<string, unknown>;
+    const hasExposure = m.ai_revenue_exposure ? 1 : 0;
+    return {
+      node: serializeEntity(n),
+      distance: dist.get(n.id)?.distance ?? 0,
+      path: dist.get(n.id)?.path ?? [],
+      benefit: hasExposure * 40 + Math.min(n.aiAdjacencyScore ?? 0, 100) * 0.4 + (n.ticker ? 20 : 0),
+    };
+  });
+  if (rank === "benefit") ranked = ranked.filter((r) => r.distance > 0).sort((a, b) => b.benefit - a.benefit);
+  else ranked.sort((a, b) => a.distance - b.distance);
+  // Bundled evidence map: top verified claims + sources for the top 15 nodes.
+  const topIds = ranked.slice(0, 15).map((r) => (r.node as any).id);
+  let evidence: Record<string, unknown> = {};
+  if (topIds.length) {
+    const clms = await db
+      .select()
+      .from(claims)
+      .where(sql`${claims.subjectEntityId} IN ${topIds}`)
+      .orderBy(sql`${claims.verified} DESC`)
+      .limit(60);
+    const sids = [...new Set(clms.flatMap((x) => (x.sourceIds ?? []) as string[]))].slice(0, 60);
+    const srcs = sids.length
+      ? await db.select().from(sources).where(sql`${sources.id} IN ${sids}`)
+      : [];
+    evidence = {
+      claims: clms.map(serializeClaim),
+      sources: srcs.map(serializeSource),
+    };
+  }
+  return {
+    roots: rootIds,
+    dir,
+    depth_min: dMin,
+    depth_max: dMax,
+    predicates: preds,
+    rank,
+    truncated: keptEdges.length >= 500,
+    nodes: ranked.slice(0, 200),
+    edges: keptEdges,
+    evidence,
+  };
+}
+
+export async function graphQueryHandler(c: any) {
+  const rawRoots = c.req.query("roots") ?? c.req.query("root") ?? "";
+  try {
+    return c.json(
+      await runGraphQuery({
+        roots: rawRoots.split(","),
+        dir: c.req.query("dir") as any,
+        depthMax: Number(c.req.query("depth_max") ?? c.req.query("depth") ?? 4) || 4,
+        depthMin: Number(c.req.query("depth_min") ?? 0) || 0,
+        predicates: (c.req.query("predicates") ?? c.req.query("predicate") ?? "").split(","),
+        category: c.req.query("category"),
+        type: c.req.query("type"),
+        hasTicker: c.req.query("has_ticker") === "1",
+        rank: c.req.query("rank") as any,
+      }),
+    );
+  } catch (e: any) {
+    return c.json({ error: e?.message ?? "query failed" }, e?.status ?? 500);
+  }
+}
+
 export function buildTypeRouter(type: string) {
   const r = new Hono();
   r.get("/", (c) => listEntities(c, type));

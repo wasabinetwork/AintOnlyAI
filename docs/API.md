@@ -178,8 +178,18 @@ with your secret (`X-Webhook-Signature`, sha256).
 | Method | Path | Notes |
 |--------|------|-------|
 | GET | `/export?format=jsonl` | Full dump (`jsonl` default, also `csv`/`json`). Nightly snapshot in R2 (`dumps/aintonlyai-YYYY-MM-DD.jsonl`). |
-| GET | `/export/dumps` | Public index of R2 dataset dumps (latest URL included). |
+| GET | `/export/dumps` | Public index of open graph dumps; `ops-*.jsonl` backups listed only for keyed callers (URLs remain bucket-public — secrets never ship in dumps). |
 | POST | `/export/dump` | **Admin.** Upload graph + ops backups to R2 now (`graph.jsonl` + `ops.jsonl`; restore = replay graph, then ops). |
+| GET | `/graph/query` | Multi-root BFS: `roots[]`, `dir`, `depth_min/max` (≤6), `predicates[]`, `category/type/has_ticker` filters, hop distance + path per node, `rank=benefit` with bundled evidence. |
+| GET | `/browse/bottlenecks` | Stored criticality made queryable (`category`, `min_dependents`, `max_substitutes`). |
+| GET | `/browse/substitutes` | 2-hop substitution join for `technology=` (producers, competitors, labs). |
+| GET | `/browse/screener` | Server-side screen (`category`, `sort`, `format=csv`) with criticality/substitutes/verified-share. |
+| POST | `/agents/ask` | Natural-language reasoning (`{question}` → operator + cited answer). |
+| POST | `/agents/analyses` | Save analysis (`{title, op, params}`). |
+| POST | `/agents/analyses/:id/refresh` | Re-run a saved analysis live. |
+| POST | `/agents/watchlists` | Save watchlist (`{name, entity_ids[], category?}`). |
+| GET | `/agents/watchlists` | List watchlists. |
+| GET | `/agents/watchlists/:id/events` | Recent events touching the watchlist. |
 
 ## Product metrics (PRD §39–40, public reads)
 | Method | Path | Notes |

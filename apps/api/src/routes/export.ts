@@ -14,7 +14,7 @@ import {
   metricSnapshots,
   webhookSubscriptions,
 } from "../db/schema";
-import { agentAuth } from "../lib/auth";
+import { agentAuth, getApiKey } from "../lib/auth";
 import { ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { r2Enabled, r2, publicUrl, uploadBuffer } from "../lib/r2";
 import { serializeEntity, serializeRelationship, serializeClaim, serializeSource } from "../lib/serialize";
@@ -73,7 +73,13 @@ async function opsDump() {
     events: clean(ev),
     change_events: clean(ch),
     metric_snapshots: clean(snaps),
-    webhook_subscriptions: clean(hooks),
+    // Secrets never leave in backups: webhook signing secrets are replaced
+    // with a presence flag (verified 2026-09-14: no secrets in shipped dumps).
+    webhook_subscriptions: clean(hooks).map((h: any) => ({
+      ...h,
+      secret: undefined,
+      has_secret: (h.secret ?? "") !== "",
+    })),
   };
 }
 
@@ -123,13 +129,17 @@ exportRouter.get("/", async (c) => {
 });
 
 // GET /api/v1/export/dumps — public index of nightly dataset dumps.
+// Tiered (§43): ops backups (proposals/runs/history) are listed only for
+// keyed callers; anonymous sees the open graph dumps.
 exportRouter.get("/dumps", async (c) => {
   if (!r2Enabled || !r2) return c.json({ count: 0, results: [] });
   const out = await r2.send(
     new ListObjectsV2Command({ Bucket: process.env.R2_BUCKET ?? "aintonlyai-media", Prefix: "dumps/" }),
   );
+  const keyed = !!getApiKey(c);
   const results = ((out as any).Contents ?? [])
     .map((o: any) => ({ key: o.Key, size: o.Size, updated: o.LastModified }))
+    .filter((o: any) => keyed || !String(o.key ?? "").includes("-ops-"))
     .sort((a: any, b: any) => (a.key < b.key ? 1 : -1));
   return c.json({
     count: results.length,

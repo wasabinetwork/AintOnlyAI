@@ -105,6 +105,7 @@
   </div>
   <div class="container footer-bottom">
     <span>© {year} AintOnlyAI</span>
+    <span>Data: <a href="https://aintonlyai.world" target="_blank" rel="noreferrer">AintOnlyAI</a>, CC-BY-4.0</span>
     <span>Built by <a href="https://gama.works/" target="_blank" rel="noreferrer">GAMA Works</a></span>
   </div>
 </footer>
