@@ -1126,6 +1126,15 @@ export async function ensureSchemaColumns() {
     CREATE UNIQUE INDEX IF NOT EXISTS api_usage_key_endpoint_window_idx ON api_usage (key_id, endpoint, window_start)
   `);
   await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS watchlists (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      name TEXT NOT NULL,
+      entity_ids JSONB NOT NULL DEFAULT '[]',
+      category TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await db.execute(sql`
     CREATE TABLE IF NOT EXISTS organizations (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
