@@ -107,7 +107,20 @@ export function backoffWaitMs(attempts: number): number {
 
 // Dispatch table: job type → shared batch executors (lib/batches) — the
 // SAME functions the direct HTTP endpoints call. One implementation.
+// Wrapped in platform accounting (keyId NULL) so schedule burn is visible
+// in llm_costs separately from keyed customer spend.
 export async function dispatchJob(
+  type: string,
+  payload: Record<string, unknown>,
+): Promise<{ runId?: string; summary: unknown }> {
+  const { runWithAccounting, currentAccounting } = await import("./llm");
+  // Preserve an outer keyed context (admin-triggered runs attribute to the
+  // admin's key); only unattended schedule runs become platform burn.
+  const acct = currentAccounting() ?? { keyId: null, endpoint: `job:${type}` };
+  return runWithAccounting(acct, () => dispatchJobInner(type, payload));
+}
+
+async function dispatchJobInner(
   type: string,
   payload: Record<string, unknown>,
 ): Promise<{ runId?: string; summary: unknown }> {

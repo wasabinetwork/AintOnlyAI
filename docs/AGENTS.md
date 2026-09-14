@@ -282,6 +282,11 @@ every rail 501s cleanly when unconfigured, so deploy order is independent.
 Go-live: swap test keys for live keys in Coolify (Stripe needs a *live-mode*
 webhook endpoint + its own secret; PayPal defaults to the live API), redeploy,
 verify with one real purchase and refund it.
+Unit economics live in `docs/COSTS.md`: per-completion LLM costs attribute to
+`llm_costs` (keyed) or platform burn (schedules), monthly spend caps per tier
+(Dev $2 · Res $8 · Agent $15 · Ent $60) enforce in `agentAuth` (80% warning,
+100% `429 spend_cap_exceeded`), x402 rides `X402_MODEL` under a 3× floor rule,
+and Tavily credits accumulate in `vendor_usage` with a 70%-of-free-tier alert.
 
 ## Invariant (§13)
 Agents propose; evidence supports; validation decides; the database publishes.

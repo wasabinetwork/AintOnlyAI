@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { AsyncLocalStorage } from "node:async_hooks";
 
 // Provider-agnostic OpenAI-compatible chat client with quota failover.
 //
@@ -28,6 +29,26 @@ export interface ChatOptions {
   /** Use the provider's JSON mode if available. Falls back to prompt-based JSON. */
   json?: boolean;
   maxTokens?: number;
+}
+
+// Cost attribution context (§sustainability): which key/endpoint caused this
+// call. Carried via AsyncLocalStorage so deep lib call chains need no
+// signature changes; keyId NULL = platform schedules. Set by agentAuth (keyed
+// routes) and x402Gate (pay-per-call), read in chatCompletion.
+export interface AccountingCtx {
+  keyId: string | null;
+  endpoint: string;
+}
+
+const accountingStore = new AsyncLocalStorage<AccountingCtx>();
+
+/** Run fn with LLM cost attribution (keyed request or platform job). */
+export function runWithAccounting<T>(ctx: AccountingCtx, fn: () => T | Promise<T>): Promise<T> {
+  return accountingStore.run(ctx, () => Promise.resolve().then(fn));
+}
+
+export function currentAccounting(): AccountingCtx | undefined {
+  return accountingStore.getStore();
 }
 
 interface ProviderAttempt {
@@ -138,7 +159,33 @@ export function lastProviderInfo(): { provider: string; model: string } | null {
   return lastServed;
 }
 
-async function callOnce(attempt: ProviderAttempt, opts: ChatOptions): Promise<string> {
+async function recordCost(
+  attempt: ProviderAttempt,
+  role: LlmRole,
+  inputTokens: number,
+  outputTokens: number,
+): Promise<void> {
+  const acct = currentAccounting();
+  if (!acct) return; // unscoped call (boot, scripts) — skip attribution
+  const { modelCostUsd } = await import("@aintonlyai/shared");
+  const usd = modelCostUsd(attempt.model, inputTokens, outputTokens);
+  const { recordLlmCost } = await import("./costs");
+  await recordLlmCost({
+    keyId: acct.keyId,
+    endpoint: acct.endpoint,
+    provider: attempt.provider,
+    model: attempt.model,
+    role,
+    inputTokens,
+    outputTokens,
+    usdMicros: usd == null ? null : Math.round(usd * 1_000_000),
+  });
+}
+
+async function callOnce(
+  attempt: ProviderAttempt,
+  opts: ChatOptions,
+): Promise<{ text: string; inputTokens: number; outputTokens: number }> {
   const body: Record<string, unknown> = {
     model: attempt.model,
     messages: opts.messages,
@@ -158,7 +205,12 @@ async function callOnce(attempt: ProviderAttempt, opts: ChatOptions): Promise<st
     throw new Error(`LLM error ${res.status}: ${text.slice(0, 500)}`);
   }
   const data: any = await res.json();
-  return data?.choices?.[0]?.message?.content ?? "";
+  const usage = data?.usage ?? {};
+  return {
+    text: data?.choices?.[0]?.message?.content ?? "",
+    inputTokens: Number(usage.prompt_tokens ?? 0),
+    outputTokens: Number(usage.completion_tokens ?? 0),
+  };
 }
 
 export async function chatCompletion(opts: ChatOptions): Promise<string> {
@@ -170,12 +222,14 @@ export async function chatCompletion(opts: ChatOptions): Promise<string> {
   let lastErr: unknown = null;
   for (const attempt of chain) {
     try {
-      const text = await callOnce(attempt, opts);
+      const out = await callOnce(attempt, opts);
       lastServed = { provider: attempt.provider, model: attempt.model };
       if (attempt.provider !== "openai") {
         console.error(`[llm] served by fallback ${attempt.provider}/${attempt.model}`);
       }
-      return text;
+      // Cost attribution (fire-and-forget; never breaks the call).
+      void recordCost(attempt, role, out.inputTokens, out.outputTokens).catch(() => {});
+      return out.text;
     } catch (err) {
       lastErr = err;
       if (!isRetryable(err)) throw err;

@@ -80,6 +80,7 @@ pnpm verify        # lint + typecheck + build (identical to CI)
 - [API reference](docs/API.md)
 - [Agents & admin console](docs/AGENTS.md)
 - [Chain trace](docs/CHAIN.md)
+- [Unit economics](docs/COSTS.md)
 
 ## Development & CI
 

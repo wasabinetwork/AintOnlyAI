@@ -54,3 +54,7 @@ export function keyDeliveryHtml(opts: { key: string; tier: string; agentId: stri
 export function quotaHtml(opts: { kind: string; limit: number; remaining: number; plan: string }): string {
   return `<h2>AintOnlyAI quota ${opts.kind}</h2><p>Plan <strong>${opts.plan}</strong>: ${opts.remaining}/${opts.limit} remaining this hour.</p><p>Upgrade: https://aintonlyai.world/pricing</p>`;
 }
+
+export function spendHtml(opts: { spend: number; cap: number; plan: string }): string {
+  return `<h2>AintOnlyAI spend warning</h2><p>Plan <strong>${opts.plan}</strong>: $${opts.spend.toFixed(2)} of $${opts.cap} monthly LLM budget used (80%+). Requests stop at the cap — upgrade or wait for the monthly reset.</p><p>Upgrade: https://aintonlyai.world/pricing</p>`;
+}

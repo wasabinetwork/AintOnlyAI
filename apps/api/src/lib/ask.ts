@@ -24,7 +24,7 @@ export interface AskResult {
   runId: string;
 }
 
-export async function askQuestion(question: string): Promise<AskResult> {
+export async function askQuestion(question: string, opts?: { model?: string }): Promise<AskResult> {
   const runId = await startRun("qa-agent", "nl_query", {
     task: question.slice(0, 200),
     role: "research",
@@ -40,7 +40,7 @@ export async function askQuestion(question: string): Promise<AskResult> {
       depth_max?: number;
       has_ticker?: boolean;
     }>({
-      model: defaultModel("research"),
+      model: opts?.model ?? defaultModel("research"),
       role: "research",
       messages: [
         {
@@ -98,7 +98,10 @@ export async function askQuestion(question: string): Promise<AskResult> {
 // in live trends + top critical entities. Returned with explicit
 // uncertainty and basis — never stored as fact (save via analyses to
 // re-run). Reviewer-grade, not oracle-grade.
-export async function forecastQuestion(question: string): Promise<{
+export async function forecastQuestion(
+  question: string,
+  opts?: { model?: string },
+): Promise<{
   forecast: string;
   basis: string[];
   uncertainty: string;
@@ -122,7 +125,7 @@ export async function forecastQuestion(question: string): Promise<{
       )
       .join("\n");
     const out = await chatJSON<{ forecast: string; basis: string[]; uncertainty: string }>({
-      model: defaultModel("research"),
+      model: opts?.model ?? defaultModel("research"),
       role: "research",
       messages: [
         {

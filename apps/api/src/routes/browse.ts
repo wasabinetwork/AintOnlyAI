@@ -1178,6 +1178,38 @@ export async function ensureSchemaColumns() {
   await db.execute(sql`
     CREATE UNIQUE INDEX IF NOT EXISTS api_usage_key_endpoint_window_idx ON api_usage (key_id, endpoint, window_start)
   `);
+  // Cost accounting (§sustainability): per-completion LLM log + vendor
+  // credit counters. Mirrors the drizzle schema (llm_costs, vendor_usage).
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS llm_costs (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      key_id TEXT,
+      endpoint TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      model TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'research',
+      input_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      usd_micros BIGINT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await db.execute(sql`
+    CREATE INDEX IF NOT EXISTS llm_costs_key_created_idx ON llm_costs (key_id, created_at DESC)
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS vendor_usage (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      vendor TEXT NOT NULL,
+      window_month TEXT NOT NULL,
+      credits INTEGER NOT NULL DEFAULT 0,
+      calls INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS vendor_usage_vendor_month_idx ON vendor_usage (vendor, window_month)
+  `);
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS watchlists (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

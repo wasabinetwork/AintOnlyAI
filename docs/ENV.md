@@ -26,6 +26,7 @@ repo. `.env` files are gitignored; `.env.example` documents every key.
 | `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` | Card rail. Use `sk_live_*` + a **live-mode** webhook endpoint secret in production (test secrets fail live signatures). |
 | `PAYPAL_CLIENT_ID` / `PAYPAL_SECRET` / `PAYPAL_API` | PayPal rail (default live API; set `PAYPAL_API` to the sandbox URL only for testing). |
 | `X402_NETWORK` / `X402_PAY_TO` / `X402_USDC_*` / `X402_FACILITATOR_URL` | x402 crypto rail (402 micropayments on Base; empty facilitator = key-only). |
+| `X402_MODEL` | Cheap model for x402 pay-per-call ask/forecast (margin floor; see `docs/COSTS.md`). |
 | `TOKEN_CONTRACT` | AintOnlyAI ERC-20 contract (discount tiers). |
 | `RPC_ETHEREUM` / `RPC_BASE` / `RPC_URL` | EVM RPCs (balance checks, receipt verification). |
 | `EMBEDDING_MODEL` | Embeddings model for semantic search (default `text-embedding-3-small`); served by `OPENAI_BASE_URL/embeddings`. |

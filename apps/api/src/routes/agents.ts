@@ -294,7 +294,11 @@ agentsRouter.post(
     try {
       const { question } = c.req.valid("json");
       const { askQuestion } = await import("../lib/ask");
-      const result = await askQuestion(question);
+      // x402 pay-per-call rides the operator's cheap model (X402_MODEL) so
+      // the $0.10 price holds ≥3× margin over measured unit cost; keyed
+      // subscribers get the configured research model. See docs/COSTS.md.
+      const model = c.get("x402Paid" as never) ? process.env.X402_MODEL || undefined : undefined;
+      const result = await askQuestion(question, model ? { model } : undefined);
       return c.json({ ...result, status: "answered" }, 200);
     } catch (err) {
       return c.json({ error: "ask_failed", detail: String(err) }, 500);
@@ -314,7 +318,8 @@ agentsRouter.post(
     try {
       const { question } = c.req.valid("json");
       const { forecastQuestion } = await import("../lib/ask");
-      return c.json({ ...(await forecastQuestion(question)), status: "forecasted" }, 200);
+      const model = c.get("x402Paid" as never) ? process.env.X402_MODEL || undefined : undefined;
+      return c.json({ ...(await forecastQuestion(question, model ? { model } : undefined)), status: "forecasted" }, 200);
     } catch (err) {
       return c.json({ error: "forecast_failed", detail: String(err) }, 500);
     }

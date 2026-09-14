@@ -43,6 +43,11 @@ async function tavily(q: string, n: number, opts?: SearchOpts): Promise<SearchRe
   });
   if (!res.ok) throw new Error(`Tavily error ${res.status}`);
   const d: any = await res.json();
+  // Credit accounting (§sustainability): advanced search = 2 credits.
+  // Fire-and-forget; the 70%-of-free-tier alert lives in lib/costs.
+  void import("./costs")
+    .then((m) => m.recordVendorCredits("tavily", 2))
+    .catch(() => {});
   return (d.results ?? []).map((x: any) => ({
     title: x.title ?? "",
     url: x.url ?? "",
@@ -89,6 +94,11 @@ export async function extractUrls(
       const text = [r.content, ...(r.chunks ?? [])].filter(Boolean).join("\n").slice(0, 4000);
       if (text) out.push({ url: r.url ?? "", content: text });
     }
+    // Extract bills ~1 credit per 5 URLs.
+    const credits = Math.max(1, Math.ceil(urls.slice(0, 6).length / 5));
+    void import("./costs")
+      .then((m) => m.recordVendorCredits("tavily", credits))
+      .catch(() => {});
     return out;
   } catch {
     return [];
@@ -113,6 +123,10 @@ export async function mapSite(url: string, instructions?: string, limit = 20): P
     });
     if (!res.ok) return [];
     const d: any = await res.json();
+    // Map call: attribute a nominal 1 credit (bills per pages mapped).
+    void import("./costs")
+      .then((m) => m.recordVendorCredits("tavily", 1))
+      .catch(() => {});
     return (d.results ?? []).map((r: any) => (typeof r === "string" ? r : r.url)).filter(Boolean);
   } catch {
     return [];
@@ -132,6 +146,12 @@ export async function deepResearch(query: string): Promise<string | null> {
     });
     if (!res.ok) return null;
     const d: any = await res.json();
+    // Research/mini burns 4–110+ credits; attribute reported usage when
+    // present, else a conservative 10.
+    const reported = Number(d?.usage?.credits ?? 0);
+    void import("./costs")
+      .then((m) => m.recordVendorCredits("tavily", reported > 0 ? reported : 10))
+      .catch(() => {});
     return (d.report ?? d.content ?? null) as string | null;
   } catch {
     return null;

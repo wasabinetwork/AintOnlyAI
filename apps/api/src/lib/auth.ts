@@ -289,7 +289,11 @@ export function agentAuth(...minPerms: (AgentPerm | { cost?: number })[]) {
     // still meter usage under the x402 pseudo-key.
     if (c.get("x402Paid" as never)) {
       void recordUsage("x402", new URL(c.req.url).pathname, cost).catch(() => {});
-      await next();
+      const { runWithAccounting } = await import("./llm");
+      await runWithAccounting(
+        { keyId: null, endpoint: `${new URL(c.req.url).pathname}:x402` },
+        () => next(),
+      );
       return;
     }
     const ctx = await resolveKey(c);
@@ -333,6 +337,27 @@ export function agentAuth(...minPerms: (AgentPerm | { cost?: number })[]) {
       if (bucket.remaining / limit <= 0.2 && (bucket.remaining + cost) / limit > 0.2) {
         void emitQuota("quota.warning", ctx.keyId, limit, bucket.remaining).catch(() => {});
       }
+      // Monthly LLM spend cap (§sustainability): rate budgets cap request
+      // rate, this caps dollars. Platform keys (admin/publish) are exempt —
+      // schedule burn is budgeted in docs/COSTS.md, not capped per key.
+      const tier = (row as any)?.tier ?? "developer";
+      if (!ctx.permissions.includes("publish")) {
+        const { monthlySpendUsd, spendBreach, spendWarn } = await import("./costs");
+        const { spendCapFor } = await import("@aintonlyai/shared");
+        const cap = spendCapFor(tier);
+        const spend = await monthlySpendUsd(ctx.keyId).catch(() => 0);
+        if (spend >= cap) {
+          void spendBreach(ctx.keyId, tier, spend, cap).catch(() => {});
+          void logAuthFailure(c, 429, "spend cap exhausted", ctx.keyId).catch(() => {});
+          return c.json(
+            { error: "spend_cap_exceeded: monthly LLM budget exhausted", upgrade_url: "https://aintonlyai.world/pricing" },
+            429,
+          );
+        }
+        if (spend >= cap * 0.8) {
+          void spendWarn(ctx.keyId, tier, spend, cap).catch(() => {});
+        }
+      }
       // Metering (§35): usage ledger + last-used stamp, both fire-and-forget.
       void recordUsage(ctx.keyId, new URL(c.req.url).pathname, cost).catch(() => {});
       void db
@@ -342,6 +367,7 @@ export function agentAuth(...minPerms: (AgentPerm | { cost?: number })[]) {
         .catch(() => {});
     }
     c.set("agentKey" as never, ctx as never);
-    await next();
+    const { runWithAccounting } = await import("./llm");
+    await runWithAccounting({ keyId: ctx.keyId, endpoint: new URL(c.req.url).pathname }, () => next());
   });
 }

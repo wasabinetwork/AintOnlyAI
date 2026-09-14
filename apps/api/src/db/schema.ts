@@ -2,6 +2,7 @@ import {
   pgTable,
   text,
   integer,
+  bigint,
   numeric,
   jsonb,
   timestamp,
@@ -299,6 +300,35 @@ export const apiUsage = pgTable("api_usage", {
   windowStart: timestamp("window_start", { withTimezone: true }).notNull().defaultNow(),
   requests: integer("requests").notNull().default(0),
   costSum: integer("cost_sum").notNull().default(0),
+});
+
+// Per-completion LLM cost log (§sustainability). One row per LLM call that
+// carried accounting context (keyed requests via AsyncLocalStorage, key_id
+// NULL for platform schedules). usd_micros NULL = model price unknown
+// (tokens still logged). Monthly sums per key_id drive spend caps.
+export const llmCosts = pgTable("llm_costs", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  keyId: text("key_id"),
+  endpoint: text("endpoint").notNull(),
+  provider: text("provider").notNull(),
+  model: text("model").notNull(),
+  role: text("role").notNull().default("research"),
+  inputTokens: integer("input_tokens").notNull().default(0),
+  outputTokens: integer("output_tokens").notNull().default(0),
+  usdMicros: bigint("usd_micros", { mode: "number" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Vendor credit counters (§sustainability): one row per vendor per calendar
+// month. Tavily burns credits per call type (search advanced=2, basic=1,
+// extract≈1); the 70%-of-free-tier alert reads this table.
+export const vendorUsage = pgTable("vendor_usage", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  vendor: text("vendor").notNull(),
+  windowMonth: text("window_month").notNull(),
+  credits: integer("credits").notNull().default(0),
+  calls: integer("calls").notNull().default(0),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const proposals = pgTable("proposals", {
