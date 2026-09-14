@@ -45,13 +45,31 @@ function buildMiddleware(routes: PaidRoute[]) {
       mimeType: "application/json",
     };
   }
-  return paymentMiddleware(config, server, undefined, undefined, false);
+  // The resource server must sync supported kinds with the facilitator
+  // before serving 402s ("call initialize()"). Lazy + cached; a failed sync
+  // fails the request closed (401 key-required), never open.
+  let init: Promise<unknown> | null = null;
+  const middleware = paymentMiddleware(config, server, undefined, undefined, false);
+  return {
+    middleware,
+    async ensureInit() {
+      init ??= server.initialize().catch((e) => {
+        init = null;
+        throw e;
+      });
+      await init;
+    },
+  };
 }
 
 // Gate: budgeted key OR verified x402 payment, else the official middleware
 // answers 402 with payment requirements. Records settled payments.
 export function x402Gate(price: string, description: string, fullPath: string) {
-  const paywall = buildMiddleware([{ method: "POST", path: fullPath, price, description }]);
+  const { middleware: paywall, ensureInit } = buildMiddleware([
+    { method: "POST", path: fullPath, price, description },
+  ]);
+  // Warm the facilitator sync in the background at boot; requests await it.
+  void ensureInit().catch(() => {});
   return createMiddleware(async (c: Context, next) => {
     // Path 1: existing key auth (budgets + cost weighting apply downstream).
     if (getApiKey(c)) {
@@ -61,7 +79,12 @@ export function x402Gate(price: string, description: string, fullPath: string) {
     if (!x402Enabled()) {
       return c.json({ error: "unauthorized: API key required (x402 not configured)" }, 401);
     }
-    await paywall(c, async () => {
+    try {
+      await ensureInit();
+    } catch {
+      return c.json({ error: "unauthorized: API key required (payment rail unavailable)" }, 401);
+    }
+    return paywall(c, async () => {
       // Payment settled by the middleware — record + handshake downstream.
       try {
         await db.insert(payments).values({
