@@ -265,8 +265,9 @@ them (`/agents/jobs/*`).
 Plans are code (`TIER_PLANS`): Developer free · Research $49 · Agent $199 ·
 Enterprise $999, mapped to volume budgets. Three rails share one fulfillment
 path: Stripe Checkout (inline price_data) + webhook, PayPal orders + capture
-webhook, and crypto quotes (`POST /billing/crypto/quote` → treasury transfer
-→ `/crypto/confirm` verifies the ERC-20 Transfer receipt on-chain). Token
+webhook, and x402 crypto micropayments (`/agents/ask` $0.25, `/agents/forecast`
+$0.50 — no account: 402 requirements → pay USDC → retry with `X-PAYMENT`,
+verified + settled via facilitator, recorded as provider `x402`). Token
 discount tiers (1k/10k/100k → 10/25/50% off) resolve via `balanceOf` and apply
 at checkout. `GET /billing/status` (own key) shows plan + usage + renewal.
 Pricing lives at `/pricing` (the 429 `upgrade_url` target). Secrets needed:
