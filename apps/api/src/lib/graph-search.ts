@@ -87,6 +87,7 @@ export interface SearchParams {
   sort?: string;
   limit: number;
   offset: number;
+  orgId?: string | null;
 }
 
 export function tokenConditions(tokens: string[]): any[] {
@@ -129,6 +130,15 @@ export async function runSearch(p: SearchParams) {
   const q = p.q.trim();
   const tokens = tokenize(q);
   const filters: any[] = [sql`${entities.status} <> 'deleted'`];
+  if (p.orgId === "*") {
+    // master sees everything
+  } else if (p.orgId) {
+    filters.push(
+      sql`(${entities.visibility} = 'public' OR (${entities.visibility} = 'private' AND ${entities.orgId} = ${p.orgId}))`,
+    );
+  } else {
+    filters.push(sql`${entities.visibility} = 'public'`);
+  }
   filters.push(...tokenConditions(tokens));
   if (p.type) filters.push(eq(entities.type, p.type));
   if (p.category) filters.push(sql`${entities.categories} @> to_jsonb(ARRAY[${p.category}])`);

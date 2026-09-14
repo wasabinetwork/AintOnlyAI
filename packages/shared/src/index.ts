@@ -141,6 +141,9 @@ export const EVENT_TYPES = [
   "regulatory_change",
   "executive_appointment",
   "production_change",
+  // Billing hooks (§35): quota threshold crossings for subscriber webhooks.
+  "quota.warning",
+  "quota.exhausted",
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 
@@ -173,6 +176,8 @@ export const EVENT_DESCRIPTIONS: Record<string, string> = {
   regulatory_change: "Permit, regulation, or policy decision affecting sites.",
   executive_appointment: "CEO / leadership appointment or change.",
   production_change: "Production increase, shutdown, or line change.",
+  "quota.warning": "Key crossed 80% of its hourly budget.",
+  "quota.exhausted": "Key exhausted its hourly budget (429s follow).",
 };
 
 // News kinds are a separate axis from lifecycle EVENT_TYPES (above): they
@@ -222,6 +227,7 @@ export interface Entity {
   confidence: number;
   ai_adjacency_score: number | null;
   criticality_score?: number | null;
+  visibility?: string;
   ticker?: string | null;
   // View-only joins (populated at serialize/read time, not stored on the row).
   sources?: Source[];

@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { sql } from "drizzle-orm";
 import { db } from "../db";
 import {
   entities,
@@ -20,18 +21,32 @@ import { serializeEntity, serializeRelationship, serializeClaim, serializeSource
 
 export const exportRouter = new Hono();
 
+// Abuse floor (§35): full-table dumps are capped per table (5000 rows).
+// Beyond that the response flags truncated:true — use R2 nightly dumps or
+// paginated reads for the whole dataset.
+const EXPORT_ROW_CAP = 5000;
+
 async function fullDump() {
+  // Open dataset = public rows only (§35 Enterprise: private org rows never
+  // leave via the public dump).
+  const pub = sql`${entities.visibility} = 'public' AND ${entities.status} <> 'deleted'`;
   const [e, r, cl, s] = await Promise.all([
-    db.select().from(entities),
-    db.select().from(relationships),
-    db.select().from(claims),
-    db.select().from(sources),
+    db.select().from(entities).where(pub).limit(EXPORT_ROW_CAP + 1),
+    db.select().from(relationships).limit(EXPORT_ROW_CAP + 1),
+    db.select().from(claims).limit(EXPORT_ROW_CAP + 1),
+    db.select().from(sources).limit(EXPORT_ROW_CAP + 1),
   ]);
+  const truncated =
+    e.length > EXPORT_ROW_CAP ||
+    r.length > EXPORT_ROW_CAP ||
+    cl.length > EXPORT_ROW_CAP ||
+    s.length > EXPORT_ROW_CAP;
   return {
-    entities: e.map(serializeEntity),
-    relationships: r.map(serializeRelationship),
-    claims: cl.map(serializeClaim),
-    sources: s.map(serializeSource),
+    entities: e.slice(0, EXPORT_ROW_CAP).map(serializeEntity),
+    relationships: r.slice(0, EXPORT_ROW_CAP).map(serializeRelationship),
+    claims: cl.slice(0, EXPORT_ROW_CAP).map(serializeClaim),
+    sources: s.slice(0, EXPORT_ROW_CAP).map(serializeSource),
+    truncated,
   };
 }
 

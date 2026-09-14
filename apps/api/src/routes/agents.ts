@@ -24,7 +24,7 @@ const researchSchema = z.object({
   name: z.string().min(1),
 });
 
-agentsRouter.post("/research", agentAuth("research"), zValidator("json", researchSchema), async (c) => {
+agentsRouter.post("/research", agentAuth("research", { cost: 10 }), zValidator("json", researchSchema), async (c) => {
   try {
     const { name } = c.req.valid("json");
     const outcome = await runResearch(name);
@@ -38,7 +38,7 @@ const discoverSchema = z.object({
   vertical: z.string().min(1),
 });
 
-agentsRouter.post("/discover", agentAuth("research"), zValidator("json", discoverSchema), async (c) => {
+agentsRouter.post("/discover", agentAuth("research", { cost: 10 }), zValidator("json", discoverSchema), async (c) => {
   try {
     const { vertical } = c.req.valid("json");
     const { candidates, runId } = await runDiscovery(vertical);
@@ -53,7 +53,7 @@ agentsRouter.post("/discover", agentAuth("research"), zValidator("json", discove
 // research → extract → verify chain for each, sequentially. Bounded per call.
 // Called by the Gitea scheduled workflow; each result lands as a pending
 // proposal for human review — the monitor never publishes.
-agentsRouter.post("/monitor", agentAuth("research"), async (c) => {
+agentsRouter.post("/monitor", agentAuth("research", { cost: 10 }), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const limit = Math.min(Math.max(Number(body.limit ?? 4) || 4, 1), 10);
   // Coverage-gap ordering with overdue-kind priority lives in
@@ -68,7 +68,7 @@ agentsRouter.post("/monitor", agentAuth("research"), async (c) => {
 // publication, regulatory); omit to use facility. Bounded per call;
 // publishing stays gated (except the narrow Tier-A auto-publish rule, which
 // only fires for verified multi-source announcement proposals).
-agentsRouter.post("/announcements/scan", agentAuth("research"), async (c) => {
+agentsRouter.post("/announcements/scan", agentAuth("research", { cost: 10 }), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const limit = Math.min(Math.max(Number(body.limit ?? 3) || 3, 1), 5);
   const trigger = typeof body.trigger === "string" ? body.trigger : "facility";
@@ -85,7 +85,7 @@ agentsRouter.post("/announcements/scan", agentAuth("research"), async (c) => {
 // pending `entity_summary` proposal; approving writes metrics. Never mutates.
 agentsRouter.post(
   "/summarize",
-  agentAuth("research"),
+  agentAuth("research", { cost: 10 }),
   zValidator("json", z.object({ slug: z.string().min(1) })),
   async (c) => {
     try {
@@ -103,7 +103,7 @@ agentsRouter.post(
 // proposal. Merges on approve; never writes in place.
 agentsRouter.post(
   "/enrich",
-  agentAuth("research"),
+  agentAuth("research", { cost: 10 }),
   zValidator("json", z.object({ slug: z.string().min(1) })),
   async (c) => {
     try {
@@ -118,7 +118,7 @@ agentsRouter.post(
 
 // Enrichment backlog: enrich researched entities lacking tags (bounded).
 // Runs weekly; every result is a pending proposal for human review.
-agentsRouter.post("/enrich-backlog", agentAuth("research"), async (c) => {
+agentsRouter.post("/enrich-backlog", agentAuth("research", { cost: 10 }), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const limit = Math.min(Math.max(Number(body.limit ?? 5) || 5, 1), 10);
   const { count, failures, ...rest } = await enrichBacklogBatch(limit);
@@ -127,7 +127,7 @@ agentsRouter.post("/enrich-backlog", agentAuth("research"), async (c) => {
 
 // Low-confidence re-research (§26 consumer): the weakest researched rows
 // get a fresh research pass each. Bounded; pending proposals as usual.
-agentsRouter.post("/lowconf/scan", agentAuth("research"), async (c) => {
+agentsRouter.post("/lowconf/scan", agentAuth("research", { cost: 10 }), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const limit = Math.min(Math.max(Number(body.limit ?? 5) || 5, 1), 10);
   const { count, failures, ...rest } = await lowconfBatch(limit);
@@ -137,7 +137,7 @@ agentsRouter.post("/lowconf/scan", agentAuth("research"), async (c) => {
 // Conflict counter-evidence (§26 consumer): for pending contradicted
 // proposals, run targeted searches on the disputed statements and stage a
 // `conflict_watch` proposal with fresh evidence. Reviewer reconciles.
-agentsRouter.post("/conflicts/recheck", agentAuth("research"), async (c) => {
+agentsRouter.post("/conflicts/recheck", agentAuth("research", { cost: 10 }), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const limit = Math.min(Math.max(Number(body.limit ?? 3) || 3, 1), 5);
   const { count, failures, ...rest } = await conflictsRecheckBatch(limit);
@@ -147,7 +147,7 @@ agentsRouter.post("/conflicts/recheck", agentAuth("research"), async (c) => {
 // Monitored-publish recheck (§27 Tier B): re-verify approved rows past
 // their watch deadline. Reports verdicts; past-verdict rows need reviewer
 // eyes (rollback = reject). Bounded.
-agentsRouter.post("/monitored/recheck", agentAuth("research"), async (c) => {
+agentsRouter.post("/monitored/recheck", agentAuth("research", { cost: 10 }), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const limit = Math.min(Math.max(Number(body.limit ?? 10) || 10, 1), 20);
   const { count, failures, ...rest } = await monitoredRecheckBatch(limit);
@@ -158,7 +158,7 @@ agentsRouter.post("/monitored/recheck", agentAuth("research"), async (c) => {
 // entities/relationships/claims/sources without creating a proposal.
 agentsRouter.post(
   "/extract",
-  agentAuth("research"),
+  agentAuth("research", { cost: 2 }),
   zValidator("json", z.object({ packet: z.any() })),
   async (c) => {
     try {
@@ -173,7 +173,7 @@ agentsRouter.post(
 
 // Summaries backlog: summarize researched entities lacking generated
 // summaries (bounded). Runs nightly after the monitor step.
-agentsRouter.post("/summarize-backlog", agentAuth("research"), async (c) => {
+agentsRouter.post("/summarize-backlog", agentAuth("research", { cost: 10 }), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const limit = Math.min(Math.max(Number(body.limit ?? 5) || 5, 1), 10);
   const { count, failures, ...rest } = await summarizeBacklogBatch(limit);
@@ -182,7 +182,7 @@ agentsRouter.post("/summarize-backlog", agentAuth("research"), async (c) => {
 
 // GitHub release watch: unseen tags on tracked repos → pending
 // `release_watch` proposals. Bounded per call.
-agentsRouter.post("/releases/scan", agentAuth("research"), async (c) => {
+agentsRouter.post("/releases/scan", agentAuth("research", { cost: 10 }), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const limit = Math.min(Math.max(Number(body.limit ?? 5) || 5, 1), 10);
   try {
@@ -223,7 +223,7 @@ agentsRouter.post("/criticality/reconcile", agentAuth("publish"), async (c) => {
 // retry/backoff/DLQ. Idempotency keys make overlapping ticks safe.
 agentsRouter.post(
   "/jobs/enqueue",
-  agentAuth("research"),
+  agentAuth("research", { cost: 1 }),
   zValidator("json", z.object({ type: z.string().min(1), payload: z.record(z.any()).optional(), idempotency: z.string().optional() })),
   async (c) => {
     try {
@@ -255,7 +255,7 @@ agentsRouter.get("/jobs", agentAuth("research"), async (c) => {
 // the queue: non-admin callers get 403 instead of a privilege escalation.
 const ADMIN_JOB_TYPES = ["adjacency_reconcile", "criticality_reconcile"];
 
-agentsRouter.post("/jobs/run-next", agentAuth("research"), async (c) => {
+agentsRouter.post("/jobs/run-next", agentAuth("research", { cost: 10 }), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const types = Array.isArray(body.types) ? body.types.filter((t: unknown) => typeof t === "string") : undefined;
   const ctx = c.get("agentKey" as never) as { permissions?: string[] } | undefined;

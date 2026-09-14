@@ -17,6 +17,20 @@ import { runSearch, suggest, searchStats, embedQuery, resetFulltextCaps } from "
 
 export const browseRouter = new Hono();
 
+// Short-TTL cache for heavy aggregate reads (§35 abuse floor): queues,
+// metrics, growth, and flows each fan out to ~10 aggregate queries.
+// In-memory per instance; TTLs 60s–5min. Mutations don't invalidate —
+// staleness within TTL is the documented trade.
+const heavyCache = new Map<string, { at: number; body: unknown }>();
+async function cached(key: string, ttlMs: number, fn: () => Promise<unknown>): Promise<unknown> {
+  const hit = heavyCache.get(key);
+  if (hit && Date.now() - hit.at < ttlMs) return hit.body;
+  const body = await fn();
+  heavyCache.set(key, { at: Date.now(), body });
+  if (heavyCache.size > 200) heavyCache.clear();
+  return body;
+}
+
 // GET /api/v1/search?q= — delegated to the dedicated search layer
 // (lib/graph-search.ts): tokenized recall, hybrid ranking, grouped payload.
 browseRouter.get("/search", async (c) => {
@@ -26,6 +40,7 @@ browseRouter.get("/search", async (c) => {
   return c.json(
     await runSearch({
       q,
+      orgId: (c.get("orgId" as never) as string | undefined) ?? null,
       type: c.req.query("type"),
       category: c.req.query("category"),
       subcategory: c.req.query("subcategory"),
@@ -479,6 +494,8 @@ browseRouter.get("/changelog", async (c) => {
 // GET /api/v1/queues — research queues driving the monitor (PRD §26)
 browseRouter.get("/queues", async (c) => {
   const sample = Math.min(Number(c.req.query("limit") ?? 10), 50);
+  return c.json(
+    await cached(`queues:${sample}`, 60_000, async () => {
   const q = async <T>(s: ReturnType<typeof sql>): Promise<T[]> => {
     const r = (await db.execute(s)) as any;
     return (r.rows ?? r) as T[];
@@ -597,7 +614,7 @@ browseRouter.get("/queues", async (c) => {
   } catch {
     // pg_trgm missing — trigram candidates unavailable
   }
-  return c.json({
+  return {
     stale: { count: Number(staleCount[0]?.count ?? 0), sample: staleSample },
     low_confidence: { count: Number(lowCount[0]?.count ?? 0), sample: lowSample },
     orphans: { count: Number(orphanCount[0]?.count ?? 0), sample: orphanSample },
@@ -608,7 +625,9 @@ browseRouter.get("/queues", async (c) => {
     new_events: { count: newEvents.length, sample: newEvents },
     new_technologies: { count: newTech.length, sample: newTech },
     thin_graph: { count: Number(thinCount[0]?.count ?? 0), sample: thinSample },
-  });
+  };
+    })
+  );
 });
 
 // GET /api/v1/metrics — product metrics (PRD §39) + North Star (§40).
@@ -786,7 +805,7 @@ async function computeMetrics(period: number) {
 
 browseRouter.get("/metrics", async (c) => {
   const period = Math.min(Math.max(Number(c.req.query("period") ?? 30) || 30, 1), 365);
-  return c.json(await computeMetrics(period));
+  return c.json(await cached(`metrics:${period}`, 300_000, () => computeMetrics(period)));
 });
 
 // Additive-only schema ensures (no external migration needed — the API owns
@@ -887,6 +906,73 @@ export async function ensureSchemaColumns() {
   `);
   await db.execute(sql`
     ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS last_used_at TIMESTAMPTZ
+  `);
+  await db.execute(sql`
+    ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS tier TEXT NOT NULL DEFAULT 'developer'
+  `);
+  await db.execute(sql`
+    ALTER TABLE api_keys ALTER COLUMN rate_limit DROP NOT NULL
+  `);
+  // Legacy rows predate tier defaults: NULL the old blanket 1000 so tier
+  // budgets apply (custom overrides were impossible before, so nothing lost).
+  await db.execute(sql`
+    UPDATE api_keys SET rate_limit = NULL WHERE rate_limit = 1000
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS rate_buckets (
+      key_id TEXT NOT NULL,
+      window_start TIMESTAMPTZ NOT NULL,
+      count INTEGER NOT NULL DEFAULT 0
+    )
+  `);
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS rate_buckets_key_window_idx ON rate_buckets (key_id, window_start)
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS api_usage (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      key_id TEXT NOT NULL,
+      endpoint TEXT NOT NULL,
+      window_start TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      requests INTEGER NOT NULL DEFAULT 0,
+      cost_sum INTEGER NOT NULL DEFAULT 0
+    )
+  `);
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS api_usage_key_endpoint_window_idx ON api_usage (key_id, endpoint, window_start)
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS organizations (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await db.execute(sql`
+    ALTER TABLE entities ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'public'
+  `);
+  await db.execute(sql`
+    ALTER TABLE entities ADD COLUMN IF NOT EXISTS org_id TEXT
+  `);
+  await db.execute(sql`
+    ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS org_id TEXT
+  `);
+  await db.execute(sql`
+    ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS agent_id TEXT UNIQUE
+  `);
+  await db.execute(sql`
+    UPDATE api_keys SET agent_id = 'agent-' || substr(id::text, 1, 8) WHERE agent_id IS NULL
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS key_requests (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      email TEXT NOT NULL,
+      use_case TEXT NOT NULL DEFAULT '',
+      tier_requested TEXT NOT NULL DEFAULT 'developer',
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      reviewed_at TIMESTAMPTZ
+    )
   `);
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS agent_jobs (

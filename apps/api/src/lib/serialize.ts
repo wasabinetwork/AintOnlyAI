@@ -31,6 +31,7 @@ export function serializeEntity(e: EntityRow) {
     confidence: num(e.confidence),
     ai_adjacency_score: e.aiAdjacencyScore,
     criticality_score: (e as any).criticalityScore ?? null,
+    visibility: (e as any).visibility ?? "public",
     ticker: e.ticker,
     created_at: iso(e.createdAt),
     updated_at: iso(e.updatedAt),

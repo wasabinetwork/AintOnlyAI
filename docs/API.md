@@ -32,17 +32,42 @@ Two credential kinds exist:
   (research/discover/monitor/scans/backlogs), `propose` (adds ingestion +
   webhook subscription), `publish` (adds approve/merge/retax/tombstone/
   reconciles/backfills/snapshots/dumps). Keys carry owner contact, optional
-  expiry, and last-used stamps; issuance/revocation and auth failures are
-  audit logged as `agent_runs` rows. Each key has an hourly request budget
-  (`rateLimit`, default 1000); over-budget calls get `429` + `Retry-After`.
-  Unknown/expired keys get `401`, valid keys without the tier get `403`.
-  Schedules should use scoped keys, not the master key.
+  expiry, org scope, and last-used stamps; issuance/revocation and auth
+  failures audit logged as `agent_runs` rows.
+- **Volume tiers** (orthogonal to permissions): `developer` (1k/h), `research`
+  (10k/h), `agent` (100k/h), `enterprise` (1M/h + custom override). Omit
+  `rateLimit` at issuance to inherit the tier default; set it for a custom
+  Enterprise budget. Every keyed call deducts its endpoint cost (reads 1,
+  verify/extract 2, ingestion 5, agent scans 10) from the hourly budget.
+  Responses carry `RateLimit-Limit/Remaining/Reset`; over-budget calls get
+  `429` + `Retry-After` + an `upgrade_url`, and fire `quota.warning` (80%)
+  / `quota.exhausted` webhook events. Usage: `GET /keys/:id/usage`
+  (per-endpoint aggregates; own key or admin).
+- Keyless **Public** traffic: 600 req/h per IP across reads (429 beyond —
+  request a key for more). Unknown/expired keys get `401`, valid keys
+  without the tier get `403`. Schedules should use scoped keys, not the
+  master key.
+- **Self-serve**: `POST /keys/request {email, use_case, tier?}` (max 3/day
+  per email) → owner approves (`POST /keys/:id/approve-request`, key shown
+  once) or rejects in `/admin`.
+- **Enterprise orgs**: `POST /keys/orgs {id, name}` (admin); assign keys via
+  `PATCH /keys/:id {org_id}`. Entities carry `visibility` (`public` default)
+  + `org_id`; org-scoped keys read their org's private rows everywhere
+  public surfaces stay public-only (lists, search, graph, dumps, sitemap).
 
 | Method | Path | Notes |
 |--------|------|-------|
-| POST | `/keys` | **Admin.** Issue key (`{name, agent_id?, permissions[], rateLimit?, ownerContact?, expiresInDays?}`; plaintext shown once). |
-| GET | `/keys` | **Admin.** List (hashes never leave; shows agent_id, expiry, last-used). |
+| POST | `/keys` | **Admin.** Issue key (`{name, agent_id?, permissions[], tier?, rateLimit?, ownerContact?, expiresInDays?}`; plaintext shown once). |
+| GET | `/keys` | **Admin.** List (hashes never leave; shows agent_id, tier, expiry, last-used, org). |
+| PATCH | `/keys/:id` | **Admin.** Update org, tier, budget, contact, expiry. |
 | DELETE | `/keys/:id` | **Admin.** Revoke immediately (lookups are per-request; audit logged). |
+| GET | `/keys/:id/usage` | Own key or admin. Per-endpoint aggregates + totals. |
+| POST | `/keys/request` | Public. Self-serve key request (`{email, use_case, tier?}`). |
+| GET | `/keys/requests` | **Admin.** Pending request queue. |
+| POST | `/keys/:id/approve-request` | **Admin.** Issues the key (shown once). |
+| POST | `/keys/:id/reject-request` | **Admin.** Rejects the request. |
+| POST | `/keys/orgs` | **Admin.** Create org (`{id, name}`). |
+| GET | `/keys/orgs` | **Admin.** List orgs. |
 
 ## Entities (public reads)
 | Method | Path | Notes |

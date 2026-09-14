@@ -1,9 +1,9 @@
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import { createHash, timingSafeEqual } from "crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "../db";
-import { apiKeys } from "../db/schema";
+import { apiKeys, entities } from "../db/schema";
 
 // Timing-safe string comparison (master keys, webhook secrets).
 export function safeEqual(a: string, b: string): boolean {
@@ -34,6 +34,39 @@ export function protect() {
     }
     await next();
   });
+}
+
+// Optional org resolution for public reads (§35 Enterprise): attaches the
+// caller's org scope without enforcing auth — keyless callers simply see
+// only public rows. Master key sees everything ("*").
+export function optionalOrg() {
+  return createMiddleware(async (c: Context, next) => {
+    try {
+      const key = getApiKey(c);
+      const required = process.env.ADMIN_API_KEY;
+      if (key && required && safeEqual(key, required)) {
+        c.set("orgId" as never, "*" as never);
+      } else if (key) {
+        const [row] = await db
+          .select({ orgId: apiKeys.orgId })
+          .from(apiKeys)
+          .where(eq(apiKeys.keyHash, hashKey(key)))
+          .limit(1);
+        if (row?.orgId) c.set("orgId" as never, row.orgId as never);
+      }
+    } catch {
+      // org resolution never breaks reads
+    }
+    await next();
+  });
+}
+
+export function orgVisibility(orgId: unknown) {
+  if (orgId === "*") return undefined;
+  if (typeof orgId === "string" && orgId) {
+    return sql`(${entities.visibility} = 'public' OR (${entities.visibility} = 'private' AND ${entities.orgId} = ${orgId}))`;
+  }
+  return sql`${entities.visibility} = 'public'`;
 }
 
 export function getApiKey(c: Context): string | null {
@@ -87,26 +120,103 @@ async function resolveKey(c: Context): Promise<KeyContext | null> {
   };
 }
 
-// Hourly per-key rate limits (admin/master key exempt). In-memory buckets
-// (documented limitation: restart resets budgets; multi-instance would need
-// PG-backed buckets).
-const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+// Product volume tiers (§35), orthogonal to capability permissions.
+// Tier → default hourly budget; per-key `rateLimit` overrides (Enterprise lever).
+export const TIER_BUDGETS: Record<string, number> = {
+  public: 0, // keyless: governed by IP throttle, not key budgets
+  developer: 1000,
+  research: 10000,
+  agent: 100000,
+  enterprise: 1000000,
+};
+export type ProductTier = keyof typeof TIER_BUDGETS;
 
+// PG-backed rate buckets (§35): atomic upsert per (key, hour-window).
+// Restart-safe and multi-instance-safe (replaces the old in-memory Map).
 async function checkRateLimit(
   keyId: string,
   limit: number,
-): Promise<{ allowed: boolean; retryAfterSec: number }> {
-  const now = Date.now();
-  const b = rateBuckets.get(keyId);
-  if (!b || b.resetAt <= now) {
-    rateBuckets.set(keyId, { count: 1, resetAt: now + 3600000 });
-    return { allowed: true, retryAfterSec: 0 };
+  cost: number,
+): Promise<{ allowed: boolean; retryAfterSec: number; remaining: number; resetAt: Date }> {
+  const windowStart = new Date();
+  windowStart.setMinutes(0, 0, 0);
+  const resetAt = new Date(windowStart.getTime() + 3600000);
+  try {
+    const rows = (await db.execute(sql`
+      INSERT INTO rate_buckets (key_id, window_start, count)
+      VALUES (${keyId}, ${windowStart}, ${cost})
+      ON CONFLICT (key_id, window_start)
+      DO UPDATE SET count = rate_buckets.count + ${cost}
+      RETURNING count
+    `)) as any;
+    const count = Number((rows.rows ?? rows)[0]?.count ?? limit + 1);
+    if (count > limit) {
+      return {
+        allowed: false,
+        retryAfterSec: Math.max(1, Math.ceil((resetAt.getTime() - Date.now()) / 1000)),
+        remaining: 0,
+        resetAt,
+      };
+    }
+    return { allowed: true, retryAfterSec: 0, remaining: Math.max(0, limit - count), resetAt };
+  } catch {
+    // Buckets table missing (pre-migration): fail open, never block traffic.
+    return { allowed: true, retryAfterSec: 0, remaining: limit, resetAt };
   }
-  if (b.count >= limit) {
-    return { allowed: false, retryAfterSec: Math.ceil((b.resetAt - now) / 1000) };
+}
+
+function clientIp(c: Context): string {
+  return (
+    c.req.header("cf-connecting-ip") ||
+    c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ||
+    "unknown"
+  );
+}
+
+// Keyless IP throttle (§35 Public tier): shared hourly budget per IP on
+// public reads. Generous (600/h) — abuse floor, not paywall.
+export function publicThrottle(perHour = 600) {
+  return createMiddleware(async (c: Context, next) => {
+    if (getApiKey(c)) {
+      await next();
+      return;
+    }
+    const bucket = await checkRateLimit(`ip:${clientIp(c)}`, perHour, 1);
+    c.header("RateLimit-Limit", String(perHour));
+    c.header("RateLimit-Remaining", String(bucket.remaining));
+    c.header("RateLimit-Reset", String(Math.floor(bucket.resetAt.getTime() / 1000)));
+    if (!bucket.allowed) {
+      c.header("Retry-After", String(bucket.retryAfterSec));
+      return c.json({ error: "rate_limited: public budget exhausted — use an API key for higher limits" }, 429);
+    }
+    await next();
+  });
+}
+
+// Usage ledger write (fire-and-forget; metering must never break requests).
+async function recordUsage(keyId: string, endpoint: string, cost: number): Promise<void> {
+  try {
+    const windowStart = new Date();
+    windowStart.setMinutes(0, 0, 0);
+    await db.execute(sql`
+      INSERT INTO api_usage (key_id, endpoint, window_start, requests, cost_sum)
+      VALUES (${keyId}, ${endpoint}, ${windowStart}, 1, ${cost})
+      ON CONFLICT (key_id, endpoint, window_start)
+      DO UPDATE SET requests = api_usage.requests + 1, cost_sum = api_usage.cost_sum + ${cost}
+    `);
+  } catch {
+    // usage table missing (pre-migration) — skip silently
   }
-  b.count++;
-  return { allowed: true, retryAfterSec: 0 };
+}
+
+async function emitQuota(
+  type: "quota.warning" | "quota.exhausted",
+  keyId: string,
+  limit: number,
+  remaining: number,
+): Promise<void> {
+  const { emitEvent } = await import("./events");
+  await emitEvent(type, null, { key_id: keyId, limit, remaining });
 }
 
 async function logAuthFailure(c: Context, status: number, reason: string, keyId?: string): Promise<void> {
@@ -144,7 +254,10 @@ const IMPLIED: Record<string, AgentPerm[]> = {
   research: ["read"],
 };
 
-export function agentAuth(...minPerms: AgentPerm[]) {
+export function agentAuth(...minPerms: (AgentPerm | { cost?: number })[]) {
+  const last = minPerms[minPerms.length - 1];
+  const opts = (typeof last === "object" && last !== null ? minPerms.pop() : {}) as { cost?: number };
+  const cost = Math.max(1, Math.floor(opts.cost ?? 1));
   return createMiddleware(async (c: Context, next) => {
     const ctx = await resolveKey(c);
     if (!ctx) {
@@ -155,24 +268,40 @@ export function agentAuth(...minPerms: AgentPerm[]) {
     for (const p of ctx.permissions) {
       for (const q of IMPLIED[p] ?? []) effective.add(q);
     }
-    const ok = effective.has("admin") || minPerms.some((p) => effective.has(p));
+    const ok = effective.has("admin") || minPerms.some((p) => typeof p === "string" && effective.has(p as AgentPerm));
     if (!ok) {
       void logAuthFailure(c, 403, "insufficient key permissions", ctx.keyId).catch(() => {});
       return c.json({ error: "forbidden: insufficient key permissions" }, 403);
     }
     if (!ctx.permissions.includes("admin")) {
       const [row] = await db
-        .select({ rateLimit: apiKeys.rateLimit })
+        .select({ rateLimit: apiKeys.rateLimit, tier: apiKeys.tier })
         .from(apiKeys)
         .where(eq(apiKeys.id, ctx.keyId))
         .limit(1);
-      const bucket = await checkRateLimit(ctx.keyId, row?.rateLimit ?? 1000);
+      // Tier default budget unless the key carries a custom override
+      // (Enterprise lever). NULL rateLimit also falls back to the tier.
+      const tierBudget = TIER_BUDGETS[(row as any)?.tier ?? "developer"] ?? TIER_BUDGETS.developer;
+      const limit = (row as any)?.rateLimit ?? tierBudget;
+      const bucket = await checkRateLimit(ctx.keyId, limit, cost);
+      c.header("RateLimit-Limit", String(limit));
+      c.header("RateLimit-Remaining", String(bucket.remaining));
+      c.header("RateLimit-Reset", String(Math.floor(bucket.resetAt.getTime() / 1000)));
       if (!bucket.allowed) {
         void logAuthFailure(c, 429, "hourly budget exhausted", ctx.keyId).catch(() => {});
         c.header("Retry-After", String(bucket.retryAfterSec));
-        return c.json({ error: "rate_limited: hourly budget exhausted" }, 429);
+        void emitQuota("quota.exhausted", ctx.keyId, limit, 0).catch(() => {});
+        return c.json(
+          { error: "rate_limited: hourly budget exhausted", upgrade_url: "https://aintonlyai.world/api-docs#rate-limits" },
+          429,
+        );
       }
-      // Attribution (§34): last-used stamp per key.
+      // Warning hook: fire once when crossing below 20% remaining.
+      if (bucket.remaining / limit <= 0.2 && (bucket.remaining + cost) / limit > 0.2) {
+        void emitQuota("quota.warning", ctx.keyId, limit, bucket.remaining).catch(() => {});
+      }
+      // Metering (§35): usage ledger + last-used stamp, both fire-and-forget.
+      void recordUsage(ctx.keyId, new URL(c.req.url).pathname, cost).catch(() => {});
       void db
         .update(apiKeys)
         .set({ lastUsedAt: new Date() })

@@ -22,7 +22,7 @@ const researchSchema = z.object({
   relationships: z.array(z.any()).optional(),
 });
 
-ingestionRouter.post("/research", agentAuth("propose"), zValidator("json", researchSchema), async (c) => {
+ingestionRouter.post("/research", agentAuth("propose", { cost: 5 }), zValidator("json", researchSchema), async (c) => {
   const body = c.req.valid("json");
   // Sourceless claims are rejected early: evidence is non-negotiable.
   // Rejections persist as failed run rows (failed-ingestion visibility).

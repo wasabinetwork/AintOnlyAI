@@ -164,6 +164,8 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
       confidence: String(e.confidence ?? "0.5"),
       aiAdjacencyScore: e.ai_adjacency_score ?? null,
       ticker: e.ticker ?? null,
+      visibility: e.visibility === "private" ? "private" : "public",
+      orgId: typeof e.org_id === "string" && e.org_id ? e.org_id : null,
       lastVerifiedAt: verifiedBatch ? new Date() : undefined,
       lastResearchedAt: new Date(),
       nextResearchAt: nextResearchDate(e.ai_adjacency_score ?? null, {
@@ -910,7 +912,7 @@ proposalsRouter.post("/:id/approve-selected", agentAuth("publish"), async (c) =>
 // Standalone Validation: (re)run verification on a proposal and return the
 // verdict without publishing. Dynamic import avoids the proposals↔verify
 // module cycle (verify.ts imports materialize from here).
-proposalsRouter.post("/:id/verify", agentAuth("research"), async (c) => {
+proposalsRouter.post("/:id/verify", agentAuth("research", { cost: 2 }), async (c) => {
   const id = c.req.param("id");
   if (!id) return c.json({ error: "missing id" }, 400);
   try {

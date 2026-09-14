@@ -4,6 +4,7 @@ import { cors } from "hono/cors";
 import { logger } from "hono/logger";
 import "dotenv/config";
 
+import { publicThrottle, optionalOrg } from "./lib/auth";
 import { entitiesRouter, buildTypeRouter, graphHandler, impactHandler } from "./routes/entities";
 import { browseRouter } from "./routes/browse";
 import { ingestionRouter } from "./routes/ingestion";
@@ -31,6 +32,13 @@ app.get("/", (c) => c.json({ name: "AintOnlyAI API", version: "0.1.0", docs: "/a
 app.get("/health", (c) => c.json({ status: "ok" }));
 
 const v1 = new Hono();
+
+// Keyless abuse floor (§35 Public tier): 600 req/h per IP. Keyed requests
+// bypass (their key budget + cost weighting apply instead).
+v1.use("*", publicThrottle());
+// Org scope (§35 Enterprise): attaches caller org for visibility filtering.
+// Keyless callers see public rows only.
+v1.use("*", optionalOrg());
 
 v1.route("/entities", entitiesRouter);
 v1.get("/graph/:entityId", graphHandler);

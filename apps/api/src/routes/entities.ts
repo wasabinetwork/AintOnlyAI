@@ -9,7 +9,7 @@ import {
   serializeSource,
 } from "../lib/serialize";
 import { PREDICATES, canonicalCategories, canonicalSubcategories } from "@aintonlyai/shared";
-import { agentAuth } from "../lib/auth";
+import { agentAuth, orgVisibility } from "../lib/auth";
 import { emitEvent } from "../lib/events";
 import { computeAdjacency } from "../lib/adjacency";
 import { computeCriticality, impactSimulation } from "../lib/criticality";
@@ -42,8 +42,11 @@ function parseList(c: any) {
 async function listEntities(c: any, forcedType?: string) {
   const { type, category, q, limit, offset, sort, hideStubs } = parseList(c);
   // Tombstoned rows never appear in public lists (history/evidence still
-  // query them by id).
+  // query them by id). Visibility: public rows for everyone, private rows
+  // only for the matching org (§35 Enterprise).
   const conditions = [sql`${entities.status} <> 'deleted'`];
+  const vis = orgVisibility(c.get("orgId" as never));
+  if (vis) conditions.push(vis);
   const t = forcedType ?? type;
   if (t) conditions.push(eq(entities.type, t));
   if (hideStubs) conditions.push(sql`jsonb_array_length(${entities.categories}) > 0`);
@@ -94,6 +97,15 @@ entitiesRouter.get("/:id", async (c) => {
     .where(or(eq(entities.id, idOrSlug), eq(entities.slug, idOrSlug)))
     .limit(1);
   if (!row || row.status === "deleted") return c.json({ error: "not found" }, 404);
+  // Private rows 404 for callers outside the org (§35 Enterprise).
+  const orgId = c.get("orgId" as never) as string | undefined;
+  if (
+    (row as any).visibility === "private" &&
+    orgId !== "*" &&
+    (row as any).orgId !== orgId
+  ) {
+    return c.json({ error: "not found" }, 404);
+  }
   const base = serializeEntity(row);
   // ?explain=1 — full score provenance (spec §19: never a black box).
   // The stored score is recomputed from live graph signals; the breakdown
@@ -291,18 +303,27 @@ export async function graphHandler(c: any) {
     .where(sql`${entities.id} IN ${Array.from(ids)}`);
   const inCategory = (n: typeof allNodes[number]) =>
     !category || n.id === entityId || (n.categories ?? []).includes(category);
-  const nodes = allNodes.filter((n) => (n.id === entityId || n.status !== "deleted") && inCategory(n));
+  const gOrg = c.get("orgId" as never) as string | undefined;
+  const visible = (n: typeof allNodes[number]) =>
+    n.id === entityId ||
+    ((n as any).visibility !== "private" || gOrg === "*" || ((n as any).orgId && (n as any).orgId === gOrg));
+  const nodes = allNodes.filter((n) => (n.id === entityId || n.status !== "deleted") && visible(n) && inCategory(n));
   const kept = new Set(nodes.map((n) => n.id));
   kept.add(entityId);
   const keptEdges = category
     ? edges.filter((e) => kept.has(e.subject_id) && kept.has(e.object_id))
     : edges;
+  // Abuse floor (§35): BFS width is capped — dense neighborhoods truncate
+  // with an explicit flag instead of ballooning the response.
+  const GRAPH_EDGE_CAP = 500;
+  const truncated = keptEdges.length > GRAPH_EDGE_CAP;
   return c.json({
     depth,
     dir,
     category: category ?? null,
+    truncated,
     nodes: nodes.map(serializeEntity),
-    edges: keptEdges,
+    edges: keptEdges.slice(0, GRAPH_EDGE_CAP),
   });
 }
 

@@ -191,6 +191,13 @@ const doc = {
       get: { summary: "List keys (admin)", security: [{ apiKey: [] }], responses: { "200": { description: "OK" } } },
       post: { summary: "Issue key (admin)", security: [{ apiKey: [] }], responses: { "201": { description: "Created" } } },
     },
+    "/keys/{id}/usage": { get: { summary: "Per-endpoint usage (own key or admin)", security: [{ apiKey: [] }], parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "OK" }, "403": { description: "Forbidden" } } } },
+    "/keys/request": { post: { summary: "Self-serve key request (public)", responses: { "202": { description: "Queued" }, "429": { description: "Too many requests" } } } },
+    "/keys/requests": { get: { summary: "Request queue (admin)", security: [{ apiKey: [] }, { bearer: [] }], responses: { "200": { description: "OK" } } } },
+    "/keys/orgs": {
+      get: { summary: "List orgs (admin)", security: [{ apiKey: [] }, { bearer: [] }], responses: { "200": { description: "OK" } } },
+      post: { summary: "Create org (admin)", security: [{ apiKey: [] }, { bearer: [] }], responses: { "201": { description: "Created" } } },
+    },
     "/keys/{id}": {
       delete: { summary: "Revoke key (admin)", security: [{ apiKey: [] }], parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "OK" } } },
     },

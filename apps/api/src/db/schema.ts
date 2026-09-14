@@ -46,6 +46,8 @@ export const entities = pgTable(
     confidence: numeric("confidence", { precision: 3, scale: 2 }).notNull().default("0"),
     aiAdjacencyScore: integer("ai_adjacency_score"),
     criticalityScore: integer("criticality_score"),
+    visibility: text("visibility").notNull().default("public"),
+    orgId: text("org_id").references(() => organizations.id),
     ticker: text("ticker"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -185,11 +187,57 @@ export const apiKeys = pgTable("api_keys", {
   agentId: text("agent_id").unique(),
   keyHash: text("key_hash").notNull().unique(),
   permissions: jsonb("permissions").$type<string[]>().notNull().default(["read"]),
-  rateLimit: integer("rate_limit").notNull().default(1000),
+  // NULL rate_limit = inherit the tier default (custom Enterprise override
+  // when set). Legacy rows backfilled to NULL by migration/ensure.
+  rateLimit: integer("rate_limit"),
   ownerContact: text("owner_contact"),
+  orgId: text("org_id").references(() => organizations.id),
   expiresAt: timestamp("expires_at", { withTimezone: true }),
   lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  // Product volume tier (§35), orthogonal to capability `permissions`.
+  tier: text("tier").notNull().default("developer"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// PG-backed rate buckets (§35): restart-safe, multi-instance-safe.
+// One row per (key, hour-window); atomic upsert on every authed request.
+export const rateBuckets = pgTable("rate_buckets", {
+  keyId: text("key_id").notNull(),
+  windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
+  count: integer("count").notNull().default(0),
+});
+
+// Enterprise orgs (§35): private data integrations. Entities carry
+// visibility + org scope; keys carry an org scope. Public reads see only
+// `public` rows; a key with a matching org sees its org's private rows too.
+export const organizations = pgTable("organizations", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Self-serve key requests (§35 onboarding): public request → owner approves
+// (issues a Developer-tier key) or rejects. Plaintext key shown once.
+export const keyRequests = pgTable("key_requests", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  email: text("email").notNull(),
+  useCase: text("use_case").notNull().default(""),
+  tierRequested: text("tier_requested").notNull().default("developer"),
+  status: text("status").notNull().default("pending"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+});
+
+// Usage ledger (§35 metering): aggregate per key per endpoint per hour.
+// Unique (key_id, endpoint, window_start) is enforced by an index in
+// ensureSchemaColumns; writes upsert cost/requests (never one row per hit).
+export const apiUsage = pgTable("api_usage", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  keyId: text("key_id").notNull(),
+  endpoint: text("endpoint").notNull(),
+  windowStart: timestamp("window_start", { withTimezone: true }).notNull().defaultNow(),
+  requests: integer("requests").notNull().default(0),
+  costSum: integer("cost_sum").notNull().default(0),
 });
 
 export const proposals = pgTable("proposals", {
