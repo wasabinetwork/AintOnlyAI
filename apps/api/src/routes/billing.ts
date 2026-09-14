@@ -306,7 +306,8 @@ billingRouter.post("/webhook/paypal", async (c) => {
   } catch {
     return c.json({ error: "bad json" }, 400);
   }
-  if (event.event_type !== "CHECKOUT.ORDER.APPROVED" && event.event_type !== "PAYMENT.CAPTURE.COMPLETED") {
+  const KNOWN = ["CHECKOUT.ORDER.APPROVED", "CHECKOUT.ORDER.COMPLETED", "PAYMENT.CAPTURE.COMPLETED", "PAYMENT.CAPTURE.REFUNDED", "PAYMENT.CAPTURE.REVERSED"];
+  if (!KNOWN.includes(event.event_type)) {
     return c.json({ received: true, ignored: event.event_type });
   }
   const tok = await fetch(`${api}/v1/oauth2/token`, {
@@ -316,11 +317,18 @@ billingRouter.post("/webhook/paypal", async (c) => {
   });
   if (!tok.ok) return c.json({ error: "paypal auth failed" }, 502);
   const { access_token } = (await tok.json()) as any;
-  const orderId = event.resource?.id ?? event.resource?.supplementary_data?.related_ids?.order_id ?? "";
+  // Capture events carry the capture id as resource.id — resolve the order
+  // id from every known location before looking up.
+  const r = event.resource ?? {};
+  const orderId =
+    (event.event_type ?? "").startsWith("PAYMENT.")
+      ? (r.supplementary_data?.related_ids?.order_id ?? r.custom_id ?? "")
+      : (r.id ?? "");
+  if (!orderId) return c.json({ received: true, ignored: "no order id in event" });
   const lookup = await fetch(`${api}/v2/checkout/orders/${orderId}`, {
     headers: { authorization: `Bearer ${access_token}` },
   });
-  if (!lookup.ok) return c.json({ error: "order not found" }, 400);
+  if (!lookup.ok) return c.json({ error: "order not found", order_id: orderId }, 400);
   const o: any = await lookup.json();
   if (o.status !== "APPROVED" && o.status !== "COMPLETED") return c.json({ received: true, pending: o.status });
   let meta: any = {};
