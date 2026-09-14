@@ -52,6 +52,7 @@ export const load: PageServerLoad = async ({ platform }) => {
   ]);
   const all = await safe<{ results: any[] }>("/api/v1/proposals", { results: [] });
   const keys = await safe<{ results: any[] }>("/api/v1/keys", { results: [] });
+  const keyRequests = await safe<{ results: any[] }>("/api/v1/keys/requests?status=pending", { results: [] });
   return {
     pending: proposals.results ?? [],
     all: all.results ?? [],
@@ -64,6 +65,7 @@ export const load: PageServerLoad = async ({ platform }) => {
     apiError,
     apiBase: API,
     keys: keys.results ?? [],
+    keyRequests: keyRequests.results ?? [],
   };
 };
 
@@ -99,6 +101,30 @@ export const actions: Actions = {
       return { newKey: created };
     } catch (e) {
       return fail(500, { error: e instanceof Error ? e.message : "issue failed" });
+    }
+  },
+  approveKeyRequest: async ({ request, platform }) => {
+    const { API, KEY } = config(platform);
+    const f = await request.formData();
+    const id = f.get("id")?.toString();
+    if (!id) return fail(400, { error: "missing id" });
+    try {
+      const created = await api(API, KEY, `/api/v1/keys/${id}/approve-request`, { method: "POST" });
+      return { approvedKey: created };
+    } catch (e) {
+      return fail(500, { error: e instanceof Error ? e.message : "approve failed" });
+    }
+  },
+  rejectKeyRequest: async ({ request, platform }) => {
+    const { API, KEY } = config(platform);
+    const f = await request.formData();
+    const id = f.get("id")?.toString();
+    if (!id) return fail(400, { error: "missing id" });
+    try {
+      await api(API, KEY, `/api/v1/keys/${id}/reject-request`, { method: "POST" });
+      return { rejectedKey: id };
+    } catch (e) {
+      return fail(500, { error: e instanceof Error ? e.message : "reject failed" });
     }
   },
   revokeKey: async ({ request, platform }) => {

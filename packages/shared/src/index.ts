@@ -473,3 +473,4 @@ export function isEntityType(t: unknown): t is EntityType {
 export function taxonomyLabel(cat: string): string {
   return TAXONOMY[cat]?.label ?? cat;
 }
+export * from "./billing";

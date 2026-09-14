@@ -299,6 +299,23 @@ agentsRouter.post(
   },
 );
 
+// LLM forecast (§Phase-4 predictions): scenario synthesis with explicit
+// uncertainty. Returned, not stored — save via analyses to re-run.
+agentsRouter.post(
+  "/forecast",
+  agentAuth("research", { cost: 10 }),
+  zValidator("json", z.object({ question: z.string().min(4).max(500) })),
+  async (c) => {
+    try {
+      const { question } = c.req.valid("json");
+      const { forecastQuestion } = await import("../lib/ask");
+      return c.json({ ...(await forecastQuestion(question)), status: "forecasted" }, 200);
+    } catch (err) {
+      return c.json({ error: "forecast_failed", detail: String(err) }, 500);
+    }
+  },
+);
+
 // Saved analyses (§42 reuse): store {op, params}, refresh re-runs live.
 agentsRouter.post(
   "/analyses",

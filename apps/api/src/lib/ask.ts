@@ -94,6 +94,56 @@ export async function askQuestion(question: string): Promise<AskResult> {
 }
 
 // Saved analyses (§42 reuse): store {op, params} and refresh on demand.
+// LLM forecast (§Phase-4 predictions, part 2): scenario synthesis grounded
+// in live trends + top critical entities. Returned with explicit
+// uncertainty and basis — never stored as fact (save via analyses to
+// re-run). Reviewer-grade, not oracle-grade.
+export async function forecastQuestion(question: string): Promise<{
+  forecast: string;
+  basis: string[];
+  uncertainty: string;
+  generated_at: string;
+  runId: string;
+}> {
+  const runId = await startRun("forecast-agent", "llm_forecast", {
+    task: question.slice(0, 200),
+    role: "research",
+  });
+  try {
+    const { db } = await import("../db");
+    const { metricSnapshots } = await import("../db/schema");
+    const { desc } = await import("drizzle-orm");
+    const snaps = await db.select().from(metricSnapshots).orderBy(desc(metricSnapshots.generatedAt)).limit(6);
+    const trend = snaps
+      .reverse()
+      .map(
+        (s: any) =>
+          `${String(s.generatedAt).slice(0, 10)}: ${s.entities}e/${s.relationships}r/${s.totalClaims}c v2=${s.compositeV2}`,
+      )
+      .join("\n");
+    const out = await chatJSON<{ forecast: string; basis: string[]; uncertainty: string }>({
+      model: defaultModel("research"),
+      role: "research",
+      messages: [
+        {
+          role: "system",
+          content:
+            "You write scenario forecasts for AI infrastructure. Ground every claim in the provided data, state uncertainty explicitly, never invent numbers. Output valid JSON only.",
+        },
+        {
+          role: "user",
+          content: `Question: "${question}"\n\nGraph trend snapshots (entities/relationships/claims, North-Star v2):\n${trend || "(no snapshots yet)"}\n\nReturn JSON: {"forecast": "<2-4 sentences>", "basis": ["<each grounded in the data above>"], "uncertainty": "<what could invalidate this>"}`,
+        },
+      ],
+    });
+    await finishRun(runId, { forecast_chars: out.forecast.length });
+    return { ...out, generated_at: new Date().toISOString(), runId };
+  } catch (err) {
+    await failRun(runId, { error: String(err), step_failed: "forecast" });
+    throw err;
+  }
+}
+
 export async function saveAnalysis(
   title: string,
   op: AskOp,

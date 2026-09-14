@@ -261,6 +261,19 @@ backfills, news rows); deliveries persist with DLQ + replay
 (`/webhooks/deliveries`). Schedules enqueue idempotent jobs and workers run
 them (`/agents/jobs/*`).
 
+## Monetization (§billing)
+Plans are code (`TIER_PLANS`): Developer free · Research $49 · Agent $199 ·
+Enterprise $999, mapped to volume budgets. Three rails share one fulfillment
+path: Stripe Checkout (inline price_data) + webhook, PayPal orders + capture
+webhook, and crypto quotes (`POST /billing/crypto/quote` → treasury transfer
+→ `/crypto/confirm` verifies the ERC-20 Transfer receipt on-chain). Token
+discount tiers (1k/10k/100k → 10/25/50% off) resolve via `balanceOf` and apply
+at checkout. `GET /billing/status` (own key) shows plan + usage + renewal.
+Pricing lives at `/pricing` (the 429 `upgrade_url` target). Secrets needed:
+`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `PAYPAL_CLIENT_ID/SECRET`,
+treasury addresses, `TOKEN_CONTRACT`, `RPC_*` — every rail 501s cleanly when
+unconfigured, so deploy order is independent.
+
 ## Invariant (§13)
 Agents propose; evidence supports; validation decides; the database publishes.
 No agent-reachable path writes canonical tables directly: summaries, releases,

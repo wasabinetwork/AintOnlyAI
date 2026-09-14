@@ -54,6 +54,25 @@
       {/if}
     </div>
 
+    {#if data.keyRequests.length}
+      <div class="card" style="border-color:var(--accent);">
+        <h3>Key Requests ({data.keyRequests.length})</h3>
+        {#each data.keyRequests as r}
+          <div class="rel" style="align-items:flex-start;">
+            <div style="flex:1;">
+              <div><strong>{r.email}</strong> <span class="meta">· wants {r.tier_requested}</span></div>
+              <div class="meta">{r.use_case} · {String(r.created_at).slice(0, 10)}</div>
+              {#if form?.approvedKey}<div class="meta" style="color:var(--green);">Issued — copy now: <code>{form.approvedKey.key}</code></div>{/if}
+            </div>
+            <div style="display:flex; gap:8px;">
+              <form method="POST" action="?/approveKeyRequest"><input type="hidden" name="id" value={r.id} /><button class="btn approve">Approve</button></form>
+              <form method="POST" action="?/rejectKeyRequest"><input type="hidden" name="id" value={r.id} /><button class="btn reject">Reject</button></form>
+            </div>
+          </div>
+        {/each}
+      </div>
+    {/if}
+
     <div class="card">
       <h3>API Keys ({data.keys.length})</h3>
       <p class="meta">Tiered agent credentials (<code>ak_…</code>). Approve/reject stays admin-only; agents never need the master key.</p>

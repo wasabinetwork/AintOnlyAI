@@ -292,7 +292,7 @@ export function agentAuth(...minPerms: (AgentPerm | { cost?: number })[]) {
         c.header("Retry-After", String(bucket.retryAfterSec));
         void emitQuota("quota.exhausted", ctx.keyId, limit, 0).catch(() => {});
         return c.json(
-          { error: "rate_limited: hourly budget exhausted", upgrade_url: "https://aintonlyai.world/api-docs#rate-limits" },
+          { error: "rate_limited: hourly budget exhausted", upgrade_url: "https://aintonlyai.world/pricing#rate-limits" },
           429,
         );
       }

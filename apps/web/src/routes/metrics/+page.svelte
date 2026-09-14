@@ -50,6 +50,13 @@
         <div class="name">Connectivity</div>
         <div class="count">{(m.connectivity?.avg_relationships ?? 0).toFixed(2)} avg · {m.connectivity?.orphans ?? 0} orphans</div>
       </div>
+      <div class="cat-card" title="Connection density + verified share — the compounding moat">
+        <div class="name">Compounding</div>
+        <div class="count">
+          density {(m.connectivity?.density ?? 0).toFixed(2)} · verified {pct(m.connectivity?.verified_share)} ·
+          {m.evidence?.history_transitions ?? 0} transitions / {m.evidence?.entities_with_history ?? 0} entities
+        </div>
+      </div>
       <div class="cat-card" title="Share researched within the target period">
         <div class="name">Freshness</div>
         <div class="count">{pct(m.freshness?.pct)} · {m.freshness?.in_target ?? 0} in target</div>

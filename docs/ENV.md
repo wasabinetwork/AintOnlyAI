@@ -23,6 +23,11 @@ repo. `.env` files are gitignored; `.env.example` documents every key.
 | `OPENAI_MODEL_EXTRACT` | Model for the Extraction agent. |
 | `OPENAI_MODEL_VERIFICATION` | Model for the Verification agent. |
 | `TAVILY_API_KEY` | Web search (Tavily) — used if set. |
+| `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` | Card rail (checkout + webhook). |
+| `PAYPAL_CLIENT_ID` / `PAYPAL_SECRET` / `PAYPAL_API` | PayPal rail (default live API). |
+| `TREASURY_ETHEREUM` / `TREASURY_BASE` | Stablecoin receiving addresses. |
+| `TOKEN_CONTRACT` | AintOnlyAI ERC-20 contract (discount tiers). |
+| `RPC_ETHEREUM` / `RPC_BASE` / `RPC_URL` | EVM RPCs (balance checks, receipt verification). |
 | `EMBEDDING_MODEL` | Embeddings model for semantic search (default `text-embedding-3-small`); served by `OPENAI_BASE_URL/embeddings`. |
 | `AGENT_PUBLISH_KEY` | Scoped `publish`-tier key for schedules (preferred over `ADMIN_API_KEY`); same shape, fewer privileges. |
 | `EXA_API_KEY` | Web search (Exa) — used if `TAVILY_API_KEY` is absent. |

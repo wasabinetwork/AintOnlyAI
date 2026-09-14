@@ -56,10 +56,12 @@
       <div class="footer-heading">Explore</div>
       <a href="/search">Explore</a>
       <a href="/directory">Directory</a>
+      <a href="/ask">Ask</a>
       <a href="/ecosystem">Ecosystem chain</a>
       <a href="/screener">Screener</a>
       <a href="/compare">Compare</a>
       <a href="/metrics">Metrics</a>
+      <a href="/pricing">Pricing</a>
       <a href="/status">Status</a>
     </div>
     <div>

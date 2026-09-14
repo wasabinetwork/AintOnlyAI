@@ -13,6 +13,7 @@ import { agentsRouter } from "./routes/agents";
 import { webhooksRouter } from "./routes/webhooks";
 import { mediaRouter } from "./routes/media";
 import { keysRouter } from "./routes/keys";
+import { billingRouter } from "./routes/billing";
 import { exportRouter } from "./routes/export";
 import { openapiRouter } from "./routes/openapi";
 
@@ -56,6 +57,7 @@ v1.route("/agent-runs", agentRunsRouter);
 v1.route("/webhooks", webhooksRouter);
 v1.route("/media", mediaRouter);
 v1.route("/keys", keysRouter);
+v1.route("/billing", billingRouter);
 v1.route("/export", exportRouter);
 v1.route("/", openapiRouter);
 

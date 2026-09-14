@@ -239,6 +239,34 @@ export const queryLogs = pgTable("query_logs", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+// Billing (§monetization): plans are code consts (TIER_PLANS); subscriptions
+// and payments persist provider state. Token-holder discounts resolve via
+// on-chain balance checks (stored tier + re-check timestamp).
+export const subscriptions = pgTable("subscriptions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  keyId: text("key_id").references(() => apiKeys.id),
+  orgId: text("org_id").references(() => organizations.id),
+  provider: text("provider").notNull(),
+  providerRef: text("provider_ref"),
+  plan: text("plan").notNull(),
+  status: text("status").notNull().default("active"),
+  currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const payments = pgTable("payments", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  provider: text("provider").notNull(),
+  providerRef: text("provider_ref"),
+  amountUsd: numeric("amount_usd", { precision: 12, scale: 2 }),
+  currency: text("currency"),
+  tokenDiscountPct: integer("token_discount_pct").notNull().default(0),
+  keyId: text("key_id").references(() => apiKeys.id),
+  plan: text("plan"),
+  status: text("status").notNull().default("pending"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 // Self-serve key requests (§35 onboarding): public request → owner approves
 // (issues a Developer-tier key) or rejects. Plaintext key shown once.
 export const keyRequests = pgTable("key_requests", {

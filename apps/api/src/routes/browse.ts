@@ -465,6 +465,56 @@ browseRouter.get("/screener", async (c) => {
   return c.json({ count: list.length, sort, results: list });
 });
 
+// GET /api/v1/browse/forecast (§Phase-4 predictions, part 1: extrapolation)
+// Linear least-squares trend over metric snapshots with a confidence band
+// (±1 residual stddev). Descriptive, honest about uncertainty — not a model
+// of the world. metric=entities|relationships|claims, months 1..24.
+browseRouter.get("/forecast", async (c) => {
+  const metric = c.req.query("metric") ?? "entities";
+  if (!["entities", "relationships", "claims"].includes(metric)) {
+    return c.json({ error: "metric must be entities|relationships|claims" }, 400);
+  }
+  const months = Math.min(Math.max(Number(c.req.query("months") ?? 6) || 6, 1), 24);
+  const col = metric === "entities" ? sql`entities` : metric === "relationships" ? sql`relationships` : sql`total_claims`;
+  const rows = (await db.execute(sql`
+    SELECT generated_at AS at, ${col} AS v FROM metric_snapshots ORDER BY generated_at ASC LIMIT 500
+  `).then((r) => (r as any).rows ?? r)) as { at: string; v: number }[];
+  const pts = rows.map((r) => ({ t: new Date(r.at).getTime(), v: Number(r.v ?? 0) })).filter((p) => p.t > 0);
+  if (pts.length < 3) {
+    return c.json({ metric, months, forecast: [], note: "need ≥3 snapshots for a trend" });
+  }
+  const t0 = pts[0].t;
+  const xs = pts.map((p) => (p.t - t0) / 86400000);
+  const ys = pts.map((p) => p.v);
+  const n = xs.length;
+  const mx = xs.reduce((a, b) => a + b, 0) / n;
+  const my = ys.reduce((a, b) => a + b, 0) / n;
+  const denom = xs.reduce((a, x) => a + (x - mx) ** 2, 0) || 1;
+  const slope = xs.reduce((a, x, i) => a + (x - mx) * (ys[i] - my), 0) / denom;
+  const intercept = my - slope * mx;
+  const resid = Math.sqrt(ys.reduce((a, y, i) => a + (y - (slope * xs[i] + intercept)) ** 2, 0) / n);
+  const lastT = xs[n - 1];
+  const forecast = [];
+  for (let m = 1; m <= months; m++) {
+    const x = lastT + (m * 365) / 12;
+    const v = Math.max(0, Math.round(slope * x + intercept));
+    forecast.push({
+      month: new Date(t0 + x * 86400000).toISOString().slice(0, 7),
+      value: v,
+      band_low: Math.max(0, Math.round(v - resid)),
+      band_high: Math.round(v + resid),
+    });
+  }
+  return c.json({
+    metric,
+    months,
+    method: "least-squares extrapolation ±1σ (descriptive, not causal)",
+    slope_per_day: Math.round(slope * 1000) / 1000,
+    points_used: n,
+    forecast,
+  });
+});
+
 // GET /api/v1/category-growth?window=30d — new entities per category inside
 // the window, fastest-growing first (PRD §38 homepage block).
 browseRouter.get("/category-growth", async (c) => {
