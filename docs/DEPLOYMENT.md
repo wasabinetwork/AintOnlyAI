@@ -31,6 +31,18 @@ docker exec -w /app $C pnpm --filter @aintonlyai/api exec \
 docker exec -w /app $C pnpm --filter @aintonlyai/api exec tsx src/seed/seed.ts
 ```
 
+### Postgres extensions (superuser, one-off)
+Full-text (`pg_trgm`) and semantic search (`vector`/pgvector) need the
+extensions installed — the app attempts `CREATE EXTENSION IF NOT EXISTS` on
+boot but managed instances may refuse without superuser. If refused, search
+degrades gracefully (ILIKE recall, heuristic ranking, no semantic blend).
+```bash
+docker exec <postgres-container> psql -U postgres -d aintonlyai \
+  -c "CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE EXTENSION IF NOT EXISTS vector;"
+```
+Then trigger the column/index ensure (`GET /browse/metrics`) and backfill
+vectors (`POST /browse/embeddings/backfill?limit=100`).
+
 ### Migrations (baseline committed, guarded ensure as fallback)
 `apps/api/src/db/migrations/` holds the generated baseline
 (`0000_lush_cannonball.sql`, 12 tables). Fresh databases: `pnpm --filter
