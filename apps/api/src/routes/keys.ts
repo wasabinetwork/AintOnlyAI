@@ -104,8 +104,9 @@ keysRouter.get("/", protect(), async (c) => {
 });
 
 // POST /api/v1/keys/request — self-serve signup (§35): anyone may request
-// a Developer-tier key with an email + use case. Owner approves via
-// POST /keys/requests/:id/approve (issues the key, shown once) or rejects.
+// a 7-day trial Developer key with an email + use case. Owner approves via
+// POST /keys/requests/:id/approve (issues the trial key, shown once) or
+// rejects. Paid tiers (incl. full Developer) go through /billing/checkout.
 // Keyless but IP-throttled upstream; requests are capped per email per day.
 keysRouter.post(
   "/request",
@@ -151,16 +152,20 @@ keysRouter.post("/:id/approve-request", protect(), async (c) => {
   if (!req || req.status !== "pending") return c.json({ error: "not pending" }, 409);
   const key = `ak_${randomBytes(24).toString("hex")}`;
   const agentId = `agent-${nameSlug(req.email.split("@")[0])}-${randomBytes(3).toString("hex")}`;
+  // Trial, not a grant: 7-day Developer key. Full Developer and higher
+  // tiers are purchased via /billing/checkout (keyed at fulfillment).
+  const trialEnd = new Date(Date.now() + 7 * 24 * 3600 * 1000);
   const [keyRow] = await db
     .insert(apiKeys)
     .values({
-      name: `self-serve:${req.email}`,
+      name: `trial:${req.email}`,
       agentId,
       keyHash: hashKey(key),
       permissions: ["read"],
-      tier: req.tierRequested === "research" ? "research" : "developer",
+      tier: "developer",
       rateLimit: null,
       ownerContact: req.email,
+      expiresAt: trialEnd,
     })
     .returning({ id: apiKeys.id });
   await db
@@ -174,7 +179,7 @@ keysRouter.post("/:id/approve-request", protect(), async (c) => {
     status: "finished",
     metrics: { key_id: keyRow.id, agent_id: agentId, self_serve: true },
   });
-  return c.json({ key_id: keyRow.id, agent_id: agentId, key }, 201);
+  return c.json({ key_id: keyRow.id, agent_id: agentId, key, trial_ends_at: trialEnd.toISOString() }, 201);
 });
 
 keysRouter.post("/:id/reject-request", protect(), async (c) => {

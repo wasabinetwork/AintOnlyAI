@@ -120,6 +120,20 @@ Self-hosted Access apps on `aintonlyai.world/admin` and `www.aintonlyai.world/ad
 (session 24h, allowlisted emails, one-time-PIN login). The rest of the site stays
 public. Mutations behind `/admin` additionally require `ADMIN_API_KEY` server-side.
 
+## 8. Billing go-live (sandbox → production)
+
+Amounts are computed server-side from `TIER_PLANS`, so price changes need no
+dashboard rebuild — but credentials differ per mode:
+
+1. Stripe: replace `STRIPE_SECRET_KEY` with `sk_live_*` **and** create a
+   live-mode webhook endpoint (same URL, `checkout.session.completed`) —
+   use its new secret for `STRIPE_WEBHOOK_SECRET` (test secrets fail live
+   signatures).
+2. PayPal: replace `PAYPAL_CLIENT_ID`/`PAYPAL_SECRET` with the live pair and
+   unset `PAYPAL_API` (code defaults to the live API).
+3. Redeploy the API (env is baked at container creation), then verify with
+   one real purchase and refund it from the dashboard.
+
 ## Useful commands
 ```bash
 pnpm --filter @aintonlyai/api dev      # local API on :8787

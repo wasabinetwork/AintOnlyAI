@@ -262,18 +262,26 @@ backfills, news rows); deliveries persist with DLQ + replay
 them (`/agents/jobs/*`).
 
 ## Monetization (§billing)
-Plans are code (`TIER_PLANS`): Developer free · Research $49 · Agent $199 ·
-Enterprise $999, mapped to volume budgets. Three rails share one fulfillment
-path: Stripe Checkout (inline price_data) + webhook, PayPal orders + capture
-webhook, and x402 crypto micropayments (`/agents/ask` $0.25, `/agents/forecast`
-$0.50 — no account: 402 requirements → pay USDC → retry with `X-PAYMENT`,
-verified + settled via facilitator, recorded as provider `x402`). Token
-discount tiers (1k/10k/100k → 10/25/50% off) resolve via `balanceOf` and apply
-at checkout. `GET /billing/status` (own key) shows plan + usage + renewal.
-Pricing lives at `/pricing` (the 429 `upgrade_url` target). Secrets needed:
-`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `PAYPAL_CLIENT_ID/SECRET`,
-treasury addresses, `TOKEN_CONTRACT`, `RPC_*` — every rail 501s cleanly when
-unconfigured, so deploy order is independent.
+Plans are code (`TIER_PLANS`): Developer $9/mo · Research $29/mo · Agent
+$49/mo · Enterprise $199/mo, mapped to volume budgets (1k/10k/100k/1M req/h);
+annual billing costs 10× monthly (2 months free, `cycle: annual`). Developer
+is keyed — keyless traffic stays on the 600 req/h-per-IP public floor; the
+self-serve key request issues a 7-day trial Developer key, full keys come
+from checkout fulfillment. Three rails share one fulfillment path: Stripe
+Checkout (inline price_data, monthly/yearly) + webhook, PayPal orders +
+capture webhook, and x402 crypto micropayments (`/agents/ask` $0.10,
+`/agents/forecast` $0.20 — no account: 402 requirements → pay USDC → retry
+with the payment header, verified + settled via facilitator, recorded as
+provider `x402`). Token discount tiers (1M/5M/25M → 10/25/50% off) resolve
+via `balanceOf` and apply at checkout. Research/Agent carry a 7-day
+money-back guarantee. `GET /billing/status` (own key) shows plan + usage +
+renewal. Pricing lives at `/pricing` (the 429 `upgrade_url` target).
+Secrets needed: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`,
+`PAYPAL_CLIENT_ID/SECRET`, treasury addresses, `TOKEN_CONTRACT`, `RPC_*` —
+every rail 501s cleanly when unconfigured, so deploy order is independent.
+Go-live: swap test keys for live keys in Coolify (Stripe needs a *live-mode*
+webhook endpoint + its own secret; PayPal defaults to the live API), redeploy,
+verify with one real purchase and refund it.
 
 ## Invariant (§13)
 Agents propose; evidence supports; validation decides; the database publishes.

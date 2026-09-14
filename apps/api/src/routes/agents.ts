@@ -284,10 +284,10 @@ agentsRouter.post("/jobs/run-next", agentAuth("research", { cost: 10 }), async (
 });
 
 // Natural-language reasoning (§42): question → operator → cited answer.
-// Priced per call ($0.25): budgeted API key OR x402 micropayment (402).
+// Priced per call ($0.10): budgeted API key OR x402 micropayment (402).
 agentsRouter.post(
   "/ask",
-  x402Gate("$0.25", "AintOnlyAI reasoning query with cited evidence", "/api/v1/agents/ask"),
+  x402Gate("$0.10", "AintOnlyAI reasoning query with cited evidence", "/api/v1/agents/ask"),
   agentAuth("research", { cost: 10 }),
   zValidator("json", z.object({ question: z.string().min(4).max(500) })),
   async (c) => {
@@ -304,10 +304,10 @@ agentsRouter.post(
 
 // LLM forecast (§Phase-4 predictions): scenario synthesis with explicit
 // uncertainty. Returned, not stored — save via analyses to re-run.
-// Priced per call ($0.50): budgeted API key OR x402 micropayment (402).
+// Priced per call ($0.20): budgeted API key OR x402 micropayment (402).
 agentsRouter.post(
   "/forecast",
-  x402Gate("$0.50", "AintOnlyAI scenario forecast with explicit uncertainty", "/api/v1/agents/forecast"),
+  x402Gate("$0.20", "AintOnlyAI scenario forecast with explicit uncertainty", "/api/v1/agents/forecast"),
   agentAuth("research", { cost: 10 }),
   zValidator("json", z.object({ question: z.string().min(4).max(500) })),
   async (c) => {

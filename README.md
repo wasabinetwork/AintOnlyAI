@@ -15,6 +15,23 @@ page ships a JSON (`/{type}/:slug.json`) and JSON-LD (`/{type}/:slug/ld.json`) v
 agents can read it directly. Quality is tracked live on the [`/metrics`](https://aintonlyai.world/metrics)
 dashboard (North Star v2); the full dataset dumps nightly to R2 (`/export`).
 
+## Pricing
+
+The public directory is free forever (600 req/h per IP, no key).
+Intelligence is paid — monthly or annual (2 months free):
+
+| Plan | Monthly | Annual | Budget |
+|------|---------|--------|--------|
+| Developer (keyed) | $9 | $90 | 1k req/h + usage history + saved analyses |
+| Research | $29 | $290 | 10k req/h + evidence + CSV + alerts · 7-day money-back |
+| Agent | $49 | $490 | 100k req/h + NL reasoning + webhooks + feeds · 7-day money-back |
+| Enterprise | $199 | $1,990 | 1M req/h + private org scope + SLA |
+
+Pay-per-call via x402 (no account): `/agents/ask` $0.10, `/agents/forecast`
+$0.20 in USDC on Base. AintOnlyAI token holders get 10/25/50% off
+(Bronze/Silver/Gold). New users can request a free 7-day Developer trial key
+on the [`/pricing`](https://aintonlyai.world/pricing) page.
+
 ## Stack
 
 | Layer      | Technology |

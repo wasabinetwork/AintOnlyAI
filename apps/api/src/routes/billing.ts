@@ -6,7 +6,7 @@ import { eq, desc, sql } from "drizzle-orm";
 import { db } from "../db";
 import { apiKeys, subscriptions, payments, agentRuns } from "../db/schema";
 import { agentAuth, type KeyContext } from "../lib/auth";
-import { TIER_PLANS, TOKEN_TIERS, tokenTierFor, discountedPrice } from "@aintonlyai/shared";
+import { TIER_PLANS, TOKEN_TIERS, tokenTierFor, annualPrice } from "@aintonlyai/shared";
 
 export const billingRouter = new Hono();
 
@@ -74,8 +74,8 @@ billingRouter.get("/plans", (c) => {
     x402: {
       networks: ["base", "base-sepolia"],
       asset: "USDC",
-      priced_calls: { "/agents/ask": 0.25, "/agents/forecast": 0.5 },
-      note: "No account needed: call returns 402 with requirements, pay with any x402 wallet, retry with X-PAYMENT.",
+      priced_calls: { "/agents/ask": 0.1, "/agents/forecast": 0.2 },
+      note: "No account needed: call returns 402 with requirements, pay with any x402 wallet, retry with the payment header.",
     },
   });
 });
@@ -88,6 +88,7 @@ async function fulfillPurchase(opts: {
   currency: string | null;
   tokenDiscountPct: number;
   plan: string;
+  cycle: "monthly" | "annual";
   keyId?: string | null;
   email?: string | null;
 }): Promise<{ key_id: string | null }> {
@@ -118,12 +119,16 @@ async function fulfillPurchase(opts: {
   }
   if (keyId) {
     await db.update(apiKeys).set({ tier: opts.plan, rateLimit: null }).where(eq(apiKeys.id, keyId));
+    const periodEnd = new Date();
+    periodEnd.setFullYear(periodEnd.getFullYear() + (opts.cycle === "annual" ? 1 : 0));
+    if (opts.cycle !== "annual") periodEnd.setMonth(periodEnd.getMonth() + 1);
     await db.insert(subscriptions).values({
       keyId,
-      provider: opts.provider,
+      provider: `${opts.provider}:${opts.cycle}`,
       providerRef: opts.providerRef,
       plan: opts.plan,
       status: "active",
+      currentPeriodEnd: periodEnd,
     });
     await db.insert(payments).values({
       provider: opts.provider,
@@ -141,14 +146,14 @@ async function fulfillPurchase(opts: {
     agentId: "billing",
     type: "purchase_fulfilled",
     status: "finished",
-    metrics: { provider: opts.provider, plan: opts.plan, key_id: keyId, amount_usd: opts.amountUsd },
+    metrics: { provider: opts.provider, plan: opts.plan, cycle: opts.cycle, key_id: keyId, amount_usd: opts.amountUsd },
   });
   // Receipt email (best-effort, never blocks fulfillment).
   if (opts.email && opts.email.includes("@")) {
     const { sendEmail, receiptHtml } = await import("../lib/email");
     void sendEmail({
       to: opts.email,
-      subject: `AintOnlyAI ${opts.plan} — receipt`,
+      subject: `AintOnlyAI ${opts.plan} (${opts.cycle}) — receipt`,
       html: receiptHtml({
         plan: opts.plan,
         amount: opts.amountUsd != null ? String(opts.amountUsd) : "0",
@@ -180,6 +185,7 @@ billingRouter.post(
     z.object({
       plan: z.string().min(1),
       provider: z.enum(["stripe", "paypal"]),
+      cycle: z.enum(["monthly", "annual"]).optional().default("monthly"),
       key_id: z.string().optional(),
       email: z.string().email().optional(),
       token_address: z.string().optional(),
@@ -189,11 +195,13 @@ billingRouter.post(
     const body = c.req.valid("json");
     const plan = TIER_PLANS.find((p) => p.plan === body.plan && p.priceUsd > 0);
     if (!plan) return c.json({ error: "unknown or free plan" }, 400);
+    const cycle = body.cycle ?? "monthly";
     let discount = 0;
     if (body.token_address) {
       discount = (await tokenTierForAddress(body.token_address)).discountPct;
     }
-    const amount = discountedPrice(plan, discount);
+    const base = cycle === "annual" ? annualPrice(plan) : plan.priceUsd;
+    const amount = Math.round(base * (1 - discount / 100) * 100) / 100;
     if (body.provider === "stripe") {
       const secret = process.env.STRIPE_SECRET_KEY;
       if (!secret) return c.json({ error: "stripe unconfigured" }, 501);
@@ -204,10 +212,11 @@ billingRouter.post(
         cancel_url: `${SITE()}/pricing`,
         "line_items[0][price_data][currency]": "usd",
         "line_items[0][price_data][unit_amount]": String(Math.round(amount * 100)),
-        "line_items[0][price_data][recurring][interval]": "month",
-        "line_items[0][price_data][product_data][name]": `AintOnlyAI ${plan.name}`,
+        "line_items[0][price_data][recurring][interval]": cycle === "annual" ? "year" : "month",
+        "line_items[0][price_data][product_data][name]": `AintOnlyAI ${plan.name} (${cycle})`,
         "line_items[0][quantity]": "1",
         "metadata[plan]": plan.plan,
+        "metadata[cycle]": cycle,
         "metadata[key_id]": body.key_id ?? "",
         "metadata[email]": body.email ?? "",
         "metadata[token_discount]": String(discount),
@@ -241,8 +250,8 @@ billingRouter.post(
         purchase_units: [
           {
             amount: { currency_code: "USD", value: amount.toFixed(2) },
-            description: `AintOnlyAI ${plan.name} (monthly)`,
-            custom_id: JSON.stringify({ plan: plan.plan, key_id: body.key_id ?? "", email: body.email ?? "", token_discount: discount }),
+            description: `AintOnlyAI ${plan.name} (${cycle})`,
+            custom_id: JSON.stringify({ plan: plan.plan, cycle, key_id: body.key_id ?? "", email: body.email ?? "", token_discount: discount }),
           },
         ],
         application_context: { return_url: `${SITE()}/pricing/success`, cancel_url: `${SITE()}/pricing` },
@@ -286,6 +295,7 @@ billingRouter.post("/webhook/stripe", async (c) => {
         currency: (s.currency ?? "usd").toUpperCase(),
         tokenDiscountPct: Number(s.metadata?.token_discount ?? 0),
         plan,
+        cycle: s.metadata?.cycle === "annual" ? "annual" : "monthly",
         keyId: s.metadata?.key_id || null,
         email: s.metadata?.email || s.customer_details?.email || null,
       });
@@ -352,6 +362,7 @@ billingRouter.post("/webhook/paypal", async (c) => {
     currency: amt?.currency_code ?? "USD",
     tokenDiscountPct: Number(meta.token_discount ?? 0),
     plan: meta.plan,
+    cycle: meta.cycle === "annual" ? "annual" : "monthly",
     keyId: meta.key_id || null,
     email: meta.email || null,
   });

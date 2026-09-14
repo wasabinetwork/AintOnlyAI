@@ -1,7 +1,7 @@
-// Product plans (§monetization). Prices USD/mo; overage in credits.
-// Free Public tier stays throttled-but-open; paid tiers lift budgets and
-// unlock intelligence products. Stripe/PayPal price IDs + treasury addresses
-// come from env; code never hardcodes money movement details.
+// Product plans (§monetization). Prices USD; overage in credits.
+// Keyless public traffic stays throttled-but-open (600 req/h per IP); every
+// paid tier is keyed. Stripe/PayPal price IDs + treasury addresses come from
+// env; code never hardcodes money movement details.
 export interface PlanDef {
   plan: string;
   name: string;
@@ -9,40 +9,75 @@ export interface PlanDef {
   budget: number;
   blurb: string;
   features: string[];
+  guarantee?: string;
 }
+
+export const ANNUAL_MONTHS_FREE = 2;
+
+export function annualPrice(plan: PlanDef): number {
+  return Math.round(plan.priceUsd * (12 - ANNUAL_MONTHS_FREE) * 100) / 100;
+}
+
+export const MONEY_BACK = "7-day money-back guarantee, no questions asked.";
 
 export const TIER_PLANS: PlanDef[] = [
   {
     plan: "developer",
     name: "Developer",
-    priceUsd: 0,
+    priceUsd: 9,
     budget: 1000,
-    blurb: "Explore the graph. Free forever.",
-    features: ["1k req/h", "Public entities + search", "Community support"],
+    blurb: "Be known to the graph. Keyed access with identity.",
+    features: [
+      "API key + 1k req/h",
+      "Usage history dashboard",
+      "Saved analyses",
+      "Higher burst headroom",
+      "Community support",
+    ],
   },
   {
     plan: "research",
     name: "Research",
-    priceUsd: 49,
+    priceUsd: 29,
     budget: 10000,
     blurb: "For analysts reading the AI stack daily.",
-    features: ["10k req/h", "Evidence breakdowns", "CSV export", "Saved analyses"],
+    features: [
+      "10k req/h",
+      "Evidence breakdowns",
+      "CSV export",
+      "Saved analyses + watchlists",
+      "Change alerts",
+    ],
+    guarantee: MONEY_BACK,
   },
   {
     plan: "agent",
     name: "Agent",
-    priceUsd: 199,
+    priceUsd: 49,
     budget: 100000,
     blurb: "High-volume machine access for autonomous agents.",
-    features: ["100k req/h", "NL reasoning + watchlists", "Webhooks + alerts", "Intelligence feeds"],
+    features: [
+      "100k req/h",
+      "NL reasoning + forecasts",
+      "Watchlists + alerts",
+      "Webhooks + intelligence feeds",
+      "Priority support",
+    ],
+    guarantee: MONEY_BACK,
   },
   {
     plan: "enterprise",
     name: "Enterprise",
-    priceUsd: 999,
+    priceUsd: 199,
     budget: 1000000,
     blurb: "Private research environments + custom limits.",
-    features: ["1M req/h + custom", "Private org scope", "Custom agents", "Audit export", "SLA"],
+    features: [
+      "1M req/h + custom",
+      "Private org scope",
+      "Custom agents",
+      "Audit export",
+      "SLA + onboarding",
+    ],
   },
 ];
 

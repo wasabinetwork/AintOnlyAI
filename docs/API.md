@@ -69,10 +69,10 @@ Two credential kinds exist:
 | POST | `/keys/orgs` | **Admin.** Create org (`{id, name}`). |
 | GET | `/keys/orgs` | **Admin.** List orgs. |
 | GET | `/billing/plans` | Public price list, rails, token tiers. |
-| POST | `/billing/checkout` | `{plan, provider: stripe\|paypal, key_id?, email?, token_address?}` → approval URL (201). |
+| POST | `/billing/checkout` | `{plan, provider: stripe\|paypal, cycle?: monthly\|annual, key_id?, email?, token_address?}` → approval URL (201). Annual = 10× monthly (2 months free). |
 | POST | `/billing/webhook/stripe` | Signature-verified fulfillment. |
 | POST | `/billing/webhook/paypal` | Order-verified fulfillment. |
-| — | Crypto runs on **x402** (no accounts): metered calls (`/agents/ask` $0.25, `/agents/forecast` $0.50) return `402` with payment requirements (USDC on Base); pay with any x402 wallet and retry with `X-PAYMENT`. Token-holder discounts apply to the 402 amount. |
+| — | Crypto runs on **x402** (no accounts): metered calls (`/agents/ask` $0.10, `/agents/forecast` $0.20) return `402` with payment requirements (USDC on Base); pay with any x402 wallet and retry with the payment header. |
 | GET | `/billing/token-tier` | `?address=` → balance, tier, discount. |
 | GET | `/billing/status` | Own key or admin. Plan, subscriptions, 30d usage. |
 | GET | `/browse/forecast` | `?metric=&months=` least-squares extrapolation ±1σ. |

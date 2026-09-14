@@ -23,8 +23,8 @@ repo. `.env` files are gitignored; `.env.example` documents every key.
 | `OPENAI_MODEL_EXTRACT` | Model for the Extraction agent. |
 | `OPENAI_MODEL_VERIFICATION` | Model for the Verification agent. |
 | `TAVILY_API_KEY` | Web search (Tavily) — used if set. |
-| `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` | Card rail (checkout + webhook). |
-| `PAYPAL_CLIENT_ID` / `PAYPAL_SECRET` / `PAYPAL_API` | PayPal rail (default live API). |
+| `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` | Card rail. Use `sk_live_*` + a **live-mode** webhook endpoint secret in production (test secrets fail live signatures). |
+| `PAYPAL_CLIENT_ID` / `PAYPAL_SECRET` / `PAYPAL_API` | PayPal rail (default live API; set `PAYPAL_API` to the sandbox URL only for testing). |
 | `X402_NETWORK` / `X402_PAY_TO` / `X402_USDC_*` / `X402_FACILITATOR_URL` | x402 crypto rail (402 micropayments on Base; empty facilitator = key-only). |
 | `TOKEN_CONTRACT` | AintOnlyAI ERC-20 contract (discount tiers). |
 | `RPC_ETHEREUM` / `RPC_BASE` / `RPC_URL` | EVM RPCs (balance checks, receipt verification). |
