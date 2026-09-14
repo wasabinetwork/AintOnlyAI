@@ -40,8 +40,17 @@ degrades gracefully (ILIKE recall, heuristic ranking, no semantic blend).
 docker exec <postgres-container> psql -U postgres -d aintonlyai \
   -c "CREATE EXTENSION IF NOT EXISTS pg_trgm; CREATE EXTENSION IF NOT EXISTS vector;"
 ```
-Then trigger the column/index ensure (`GET /browse/metrics`) and backfill
+Then trigger the column ensure (`GET /browse/metrics`) and backfill
 vectors (`POST /browse/embeddings/backfill?limit=100`).
+
+> Durability note: if `vector` came from `apt-get install` inside the
+> container, a container **recreation** (image rebuild, host migration) wipes
+> it — the app degrades gracefully (hybrid-FTS, 501 on backfill) but
+> semantic recall stops until the package + extension are re-created. The
+> durable fix is a custom Postgres image with pgvector baked in
+> (`pgvector/pgvector:pg16`); until then, re-run the install after any
+> recreation and verify with
+> `SELECT extname FROM pg_extension;`.
 
 ### Migrations (baseline committed, guarded ensure as fallback)
 `apps/api/src/db/migrations/` holds the generated baseline
