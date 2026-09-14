@@ -370,18 +370,16 @@ agentsRouter.get("/watchlists/:id/events", agentAuth("research"), async (c) => {
   }
   const all = [...new Set([...ids, ...catIds])].slice(0, 300);
   if (!all.length) return c.json({ count: 0, results: [] });
-  const rows = await db
-    .select()
-    .from(events)
-    .where(
-      or(
-        sql`${events.entityId} IN ${all}`,
-        sql`${events.payload}::text LIKE ANY (SELECT '%' || unnest || '%' FROM unnest(${all}::text[]))`,
-      ),
-    )
-    .orderBy(desc(events.createdAt))
-    .limit(50);
-  return c.json({ count: rows.length, results: rows });
+  // Entity-id match in SQL; payload-text match in JS (avoids array-binding
+  // pitfalls in LIKE ANY). Bounded to the 200 most recent events.
+  const idSet = new Set(all);
+  const rows = await db.select().from(events).orderBy(desc(events.createdAt)).limit(200);
+  const matched = rows.filter((e) => {
+    if (e.entityId && idSet.has(e.entityId)) return true;
+    const text = JSON.stringify(e.payload ?? {});
+    return all.some((id) => text.includes(id));
+  });
+  return c.json({ count: matched.length, results: matched.slice(0, 50) });
 });
 
 agentsRouter.get("/status", (c) => {

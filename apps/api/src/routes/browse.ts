@@ -391,7 +391,10 @@ export async function runSubstitutes(techIn: string) {
     (id) => id !== t.id,
   );
   const nodes = ids.length
-    ? await db.select().from(entities).where(sql`${entities.id} IN ${ids}`)
+    ? await db
+        .select()
+        .from(entities)
+        .where(sql`${entities.id} IN (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})`)
     : [];
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const rel = (r: (typeof rels)[number], otherId: string | null) =>
