@@ -19,7 +19,14 @@ import { getApiKey } from "./auth";
 //     mainnet: CDP or PayAI facilitator — never testnet URL on mainnet)
 // Unconfigured (no payTo) → key-only behavior, never open.
 
-const NETWORK = (process.env.X402_NETWORK ?? "eip155:84532") as `eip155:${string}`;
+// Env accepts human names (base-sepolia|base); the SDK speaks CAIP-2.
+const CAIP: Record<string, `eip155:${string}`> = {
+  "base-sepolia": "eip155:84532",
+  base: "eip155:8453",
+  "eip155:84532": "eip155:84532",
+  "eip155:8453": "eip155:8453",
+};
+const NETWORK = CAIP[process.env.X402_NETWORK ?? "eip155:84532"] ?? "eip155:84532";
 const PAY_TO = process.env.X402_PAY_TO ?? "";
 const FACILITATOR_URL = process.env.X402_FACILITATOR_URL ?? "https://x402.org/facilitator";
 
