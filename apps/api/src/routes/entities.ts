@@ -532,8 +532,8 @@ export async function runGraphQuery(o: GraphQueryOpts) {
     const joinCol = incoming ? sql`r.object_id = g.node_id` : sql`r.subject_id = g.node_id`;
     const nextCol = incoming ? sql`r.subject_id` : sql`r.object_id`;
     const base = incoming
-      ? sql`SELECT subject_id, predicate, object_id, 1 AS depth, ARRAY[subject_id, object_id] AS path, object_id AS node_id FROM relationships WHERE object_id = ANY(${rootIds})`
-      : sql`SELECT subject_id, predicate, object_id, 1 AS depth, ARRAY[subject_id, object_id] AS path, subject_id AS node_id FROM relationships WHERE subject_id = ANY(${rootIds})`;
+      ? sql`SELECT subject_id, predicate, object_id, 1 AS depth, ARRAY[subject_id, object_id] AS path, object_id AS node_id FROM relationships WHERE object_id IN (${sql.join(rootIds.map((id) => sql`${id}`), sql`, `)})`
+      : sql`SELECT subject_id, predicate, object_id, 1 AS depth, ARRAY[subject_id, object_id] AS path, subject_id AS node_id FROM relationships WHERE subject_id IN (${sql.join(rootIds.map((id) => sql`${id}`), sql`, `)})`;
     const step = sql`SELECT r.subject_id, r.predicate, r.object_id, g.depth + 1, (g.path || ${nextCol}), ${nextCol} FROM relationships r JOIN g ON ${joinCol} WHERE g.depth < ${dMax} AND NOT (${nextCol} = ANY(g.path))`;
     const rows = await db.execute<WEdge>(sql`
       WITH RECURSIVE g AS (${base} UNION ${step})
