@@ -54,6 +54,7 @@ keysRouter.post(
         name: apiKeys.name,
         agentId: apiKeys.agentId,
         permissions: apiKeys.permissions,
+        tier: apiKeys.tier,
         rateLimit: apiKeys.rateLimit,
         createdAt: apiKeys.createdAt,
       });
