@@ -105,11 +105,14 @@
     {#if message}<p class="meta" style="margin-top:12px;">{message}</p>{/if}
 
     <div class="card" id="crypto" style="margin-top:24px;">
-      <h3>Pay with crypto (USDC / USDT on Ethereum + Base)</h3>
+      <h3>Pay with crypto (x402, no account needed)</h3>
       <p class="meta">
-        Request a quote below (or <code>POST /api/v1/billing/crypto/quote</code>),
-        send the exact amount to the treasury address, then confirm with the tx hash.
-        Token-holder discounts apply automatically when you attach your address.
+        Metered calls (<code>POST /agents/ask</code> $0.25, <code>/agents/forecast</code> $0.50)
+        accept USDC on Base via the x402 protocol: call without a key, receive
+        <code>402</code> with payment requirements, pay with any x402 wallet,
+        retry with the <code>X-PAYMENT</code> header. Token-holder discounts
+        apply automatically (attach <code>?token_address=0x…</code>).
+        Plan subscriptions stay on card/PayPal.
       </p>
     </div>
 

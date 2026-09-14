@@ -72,8 +72,7 @@ Two credential kinds exist:
 | POST | `/billing/checkout` | `{plan, provider: stripe\|paypal, key_id?, email?, token_address?}` → approval URL (201). |
 | POST | `/billing/webhook/stripe` | Signature-verified fulfillment. |
 | POST | `/billing/webhook/paypal` | Order-verified fulfillment. |
-| POST | `/billing/crypto/quote` | `{plan, currency: USDC\|USDT, chain, key_id?, token_address?}` → treasury + amount (201). |
-| POST | `/billing/crypto/confirm` | `{payment_id, tx_hash}` → on-chain verification → fulfillment (402 if short). |
+| — | Crypto runs on **x402** (no accounts): metered calls (`/agents/ask` $0.25, `/agents/forecast` $0.50) return `402` with payment requirements (USDC on Base); pay with any x402 wallet and retry with `X-PAYMENT`. Token-holder discounts apply to the 402 amount. |
 | GET | `/billing/token-tier` | `?address=` → balance, tier, discount. |
 | GET | `/billing/status` | Own key or admin. Plan, subscriptions, 30d usage. |
 | GET | `/browse/forecast` | `?metric=&months=` least-squares extrapolation ±1σ. |

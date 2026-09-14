@@ -12,10 +12,6 @@ export const billingRouter = new Hono();
 
 const SITE = () => (process.env.SITE_URL ?? "https://aintonlyai.world").replace(/\/$/, "");
 const TOKEN_CONTRACT = () => process.env.TOKEN_CONTRACT ?? "";
-const TREASURY: Record<string, string> = {
-  ethereum: process.env.TREASURY_ETHEREUM ?? "",
-  base: process.env.TREASURY_BASE ?? "",
-};
 const RPCS: Record<string, string> = {
   ethereum: process.env.RPC_ETHEREUM ?? process.env.RPC_URL ?? "",
   base: process.env.RPC_BASE ?? process.env.RPC_URL ?? "",
@@ -36,7 +32,6 @@ async function rpc(chain: string, method: string, params: unknown[]): Promise<an
 }
 
 const ERC20_BALANCE_OF = "0x70a08231";
-const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 
 function padAddress(addr: string): string {
   return "0x" + addr.toLowerCase().replace(/^0x/, "").padStart(64, "0");
@@ -73,8 +68,13 @@ billingRouter.get("/plans", (c) => {
     plans: TIER_PLANS,
     token_tiers: TOKEN_TIERS,
     token_contract: TOKEN_CONTRACT() || null,
-    rails: ["stripe", "paypal", "crypto"],
-    crypto: { currencies: ["USDC", "USDT"], chains: ["ethereum", "base"] },
+    rails: ["stripe", "paypal", "x402"],
+    x402: {
+      networks: ["base", "base-sepolia"],
+      asset: "USDC",
+      priced_calls: { "/agents/ask": 0.25, "/agents/forecast": 0.5 },
+      note: "No account needed: call returns 402 with requirements, pay with any x402 wallet, retry with X-PAYMENT.",
+    },
   });
 });
 
@@ -319,112 +319,11 @@ billingRouter.post("/webhook/paypal", async (c) => {
   return c.json({ received: true });
 });
 
-// ---- Crypto (USDC/USDT on Ethereum + Base; token perks) ----
-const STABLES: Record<string, { decimals: number }> = {
-  USDC: { decimals: 6 },
-  USDT: { decimals: 6 },
-};
-
-billingRouter.post(
-  "/crypto/quote",
-  zValidator(
-    "json",
-    z.object({
-      plan: z.string().min(1),
-      currency: z.enum(["USDC", "USDT"]),
-      chain: z.enum(["ethereum", "base"]),
-      key_id: z.string().optional(),
-      token_address: z.string().optional(),
-    }),
-  ),
-  async (c) => {
-    const body = c.req.valid("json");
-    const plan = TIER_PLANS.find((p) => p.plan === body.plan && p.priceUsd > 0);
-    if (!plan) return c.json({ error: "unknown or free plan" }, 400);
-    const treasury = TREASURY[body.chain] ?? "";
-    if (!treasury) return c.json({ error: `treasury unconfigured for ${body.chain}` }, 501);
-    let discount = 0;
-    if (body.token_address) {
-      discount = (await tokenTierForAddress(body.token_address)).discountPct;
-    }
-    const amount = discountedPrice(plan, discount);
-    const [pay] = await db
-      .insert(payments)
-      .values({
-        provider: "crypto",
-        currency: `${body.currency}:${body.chain}`,
-        amountUsd: String(amount),
-        tokenDiscountPct: discount,
-        keyId: body.key_id ?? null,
-        plan: plan.plan,
-        status: "pending",
-      })
-      .returning({ id: payments.id });
-    return c.json(
-      {
-        payment_id: pay.id,
-        provider: "crypto",
-        currency: body.currency,
-        chain: body.chain,
-        amount_usd: amount,
-        discount_pct: discount,
-        treasury,
-        expires_at: new Date(Date.now() + 30 * 60000).toISOString(),
-        note: "Send exactly the quoted stablecoin amount to the treasury address, then POST /billing/crypto/confirm with the tx hash.",
-      },
-      201,
-    );
-  },
-);
-
-billingRouter.post(
-  "/crypto/confirm",
-  zValidator("json", z.object({ payment_id: z.string().min(1), tx_hash: z.string().min(1) })),
-  async (c) => {
-    const body = c.req.valid("json");
-    const [pay] = await db.select().from(payments).where(eq(payments.id, body.payment_id)).limit(1);
-    if (!pay || pay.status !== "pending") return c.json({ error: "payment not pending" }, 409);
-    const [currency, chain] = String(pay.currency ?? ":").split(":");
-    const treasury = (TREASURY[chain] ?? "").toLowerCase();
-    const decimals = STABLES[currency]?.decimals ?? 6;
-    let receipt: any;
-    try {
-      receipt = await rpc(chain, "eth_getTransactionReceipt", [body.tx_hash]);
-    } catch (err) {
-      return c.json({ error: "receipt lookup failed", detail: String(err) }, 502);
-    }
-    if (!receipt || receipt.status !== "0x1") return c.json({ error: "transaction failed or not found" }, 400);
-    // Sum ERC-20 Transfer events paying the treasury (any stablecoin contract
-    // — amount check is in USD terms via 6-decimal stables).
-    let paid = 0n;
-    for (const log of receipt.logs ?? []) {
-      const topics: string[] = log.topics ?? [];
-      if (topics[0]?.toLowerCase() !== TRANSFER_TOPIC) continue;
-      if ((topics[2] ?? "").toLowerCase() !== padAddress(treasury)) continue;
-      try {
-        paid += BigInt(log.data);
-      } catch {
-        continue;
-      }
-    }
-    const paidUsd = Number(paid) / 10 ** decimals;
-    const due = Number(pay.amountUsd ?? 0);
-    if (paidUsd + 1e-9 < due) {
-      return c.json({ error: "insufficient payment", paid_usd: paidUsd, due_usd: due }, 402);
-    }
-    await db.update(payments).set({ status: "completed", providerRef: body.tx_hash }).where(eq(payments.id, pay.id));
-    const r = await fulfillPurchase({
-      provider: "crypto",
-      providerRef: body.tx_hash,
-      amountUsd: due,
-      currency: pay.currency,
-      tokenDiscountPct: pay.tokenDiscountPct ?? 0,
-      plan: pay.plan ?? "",
-      keyId: pay.keyId,
-    });
-    return c.json({ ok: true, ...r });
-  },
-);
+// ---- Crypto via x402 (replaces the manual quote/confirm flow) ----
+// Metered endpoints (ask, forecast, …) return HTTP 402 with payment
+// requirements; any x402 wallet pays USDC and retries with X-PAYMENT.
+// Verified + settled through the facilitator, recorded as provider "x402".
+// See lib/x402.ts. Plan subscriptions stay on Stripe/PayPal.
 
 // Token-holder tier lookup (discounts + perks).
 billingRouter.get("/token-tier", async (c) => {

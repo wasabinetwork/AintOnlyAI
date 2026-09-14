@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import { agentAuth } from "../lib/auth";
+import { x402Gate } from "../lib/x402";
 import { emitEvent } from "../lib/events";
 import { runResearch, runDiscovery, runEnrich, extractResearch } from "../lib/agents";
 import { queueSummaryProposal } from "../lib/summarize";
@@ -283,8 +284,10 @@ agentsRouter.post("/jobs/run-next", agentAuth("research", { cost: 10 }), async (
 });
 
 // Natural-language reasoning (§42): question → operator → cited answer.
+// Priced per call ($0.25): budgeted API key OR x402 micropayment (402).
 agentsRouter.post(
   "/ask",
+  x402Gate(0.25, "AintOnlyAI reasoning query with cited evidence"),
   agentAuth("research", { cost: 10 }),
   zValidator("json", z.object({ question: z.string().min(4).max(500) })),
   async (c) => {
@@ -301,8 +304,10 @@ agentsRouter.post(
 
 // LLM forecast (§Phase-4 predictions): scenario synthesis with explicit
 // uncertainty. Returned, not stored — save via analyses to re-run.
+// Priced per call ($0.50): budgeted API key OR x402 micropayment (402).
 agentsRouter.post(
   "/forecast",
+  x402Gate(0.5, "AintOnlyAI scenario forecast with explicit uncertainty"),
   agentAuth("research", { cost: 10 }),
   zValidator("json", z.object({ question: z.string().min(4).max(500) })),
   async (c) => {

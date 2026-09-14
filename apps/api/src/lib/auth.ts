@@ -259,6 +259,13 @@ export function agentAuth(...minPerms: (AgentPerm | { cost?: number })[]) {
   const opts = (typeof last === "object" && last !== null ? minPerms.pop() : {}) as { cost?: number };
   const cost = Math.max(1, Math.floor(opts.cost ?? 1));
   return createMiddleware(async (c: Context, next) => {
+    // x402-settled requests bypass key auth (payment IS the credential) but
+    // still meter usage under the x402 pseudo-key.
+    if (c.get("x402Paid" as never)) {
+      void recordUsage("x402", new URL(c.req.url).pathname, cost).catch(() => {});
+      await next();
+      return;
+    }
     const ctx = await resolveKey(c);
     if (!ctx) {
       void logAuthFailure(c, 401, "unauthorized").catch(() => {});

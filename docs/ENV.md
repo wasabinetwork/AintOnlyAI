@@ -25,7 +25,7 @@ repo. `.env` files are gitignored; `.env.example` documents every key.
 | `TAVILY_API_KEY` | Web search (Tavily) — used if set. |
 | `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` | Card rail (checkout + webhook). |
 | `PAYPAL_CLIENT_ID` / `PAYPAL_SECRET` / `PAYPAL_API` | PayPal rail (default live API). |
-| `TREASURY_ETHEREUM` / `TREASURY_BASE` | Stablecoin receiving addresses. |
+| `X402_NETWORK` / `X402_PAY_TO` / `X402_USDC_*` / `X402_FACILITATOR_URL` | x402 crypto rail (402 micropayments on Base; empty facilitator = key-only). |
 | `TOKEN_CONTRACT` | AintOnlyAI ERC-20 contract (discount tiers). |
 | `RPC_ETHEREUM` / `RPC_BASE` / `RPC_URL` | EVM RPCs (balance checks, receipt verification). |
 | `EMBEDDING_MODEL` | Embeddings model for semantic search (default `text-embedding-3-small`); served by `OPENAI_BASE_URL/embeddings`. |
