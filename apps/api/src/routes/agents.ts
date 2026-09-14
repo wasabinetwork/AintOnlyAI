@@ -355,7 +355,7 @@ agentsRouter.get("/watchlists/:id/events", agentAuth("research"), async (c) => {
   if (!id) return c.json({ error: "missing id" }, 400);
   const { db } = await import("../db");
   const { watchlists, events, entities } = await import("../db/schema");
-  const { eq, sql, desc, or } = await import("drizzle-orm");
+  const { eq, sql, desc } = await import("drizzle-orm");
   const [wl] = await db.select().from(watchlists).where(eq(watchlists.id, id)).limit(1);
   if (!wl) return c.json({ error: "not found" }, 404);
   const ids = (wl.entityIds ?? []) as string[];
