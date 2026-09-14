@@ -8,7 +8,16 @@ import {
   uuid,
   boolean,
   index,
+  customType,
 } from "drizzle-orm/pg-core";
+
+// pgvector embedding (semantic search §32). Stored as float array text;
+// queried via raw cosine-distance SQL (see graph-search.ts).
+const vector1536 = customType<{ data: number[] }>({
+  dataType() {
+    return "vector(1536)";
+  },
+});
 import {
   ENTITY_TYPES,
   PREDICATES,
@@ -48,6 +57,7 @@ export const entities = pgTable(
     criticalityScore: integer("criticality_score"),
     visibility: text("visibility").notNull().default("public"),
     orgId: text("org_id").references(() => organizations.id),
+    embedding: vector1536("embedding"),
     ticker: text("ticker"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

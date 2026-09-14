@@ -182,7 +182,7 @@ export async function runSearch(p: SearchParams) {
     .from(entities)
     .where(where);
   let total = Number((totalRows as any[])[0]?.n ?? (totalRows as any).rows?.[0]?.n ?? 0);
-  let recall: "tokens" | "fts-fallback" = "tokens";
+  let recall: "tokens" | "fts-fallback" | "semantic" = "tokens";
   let rows = await db.select().from(entities).where(where).orderBy(orderBy).limit(p.limit).offset(p.offset);
   // FTS fallback recall: token-AND found nothing but the tsvector matches
   // (morphological variants the tokenizer missed).
@@ -207,6 +207,41 @@ export async function runSearch(p: SearchParams) {
       }
     } catch {
       // fall through with zero results
+    }
+  }
+  // Semantic recall (§32): when keyword paths find nothing but a query
+  // embedding exists, return nearest neighbors by cosine distance.
+  // Paraphrases ("light based computing") resolve to photonic-computing rows.
+  if (total === 0 && caps.vec && tokens.length > 0) {
+    try {
+      const vec = queryVec ?? (await embedQuery(q));
+      if (vec) {
+        const v = `[${vec.join(",")}]`;
+        const semWhere = and(
+          sql`${entities.status} <> 'deleted'`,
+          sql`${entities.embedding} IS NOT NULL`,
+          sql`jsonb_array_length(${entities.categories}) > 0`,
+          sql`(${entities.embedding} <=> ${v}::vector) < 0.6`,
+        );
+        const hits = await db
+          .select()
+          .from(entities)
+          .where(semWhere)
+          .orderBy(sql`(${entities.embedding} <=> ${v}::vector)`)
+          .limit(p.limit)
+          .offset(p.offset);
+        if (hits.length > 0) {
+          const cntRows = await db
+            .select({ n: sql<number>`COUNT(*)::int` })
+            .from(entities)
+            .where(semWhere);
+          total = Number((cntRows as any[])[0]?.n ?? hits.length);
+          recall = "semantic";
+          rows = hits;
+        }
+      }
+    } catch {
+      // vector path edge — stay at zero results
     }
   }
   const flat = rows.map(serializeEntity);
