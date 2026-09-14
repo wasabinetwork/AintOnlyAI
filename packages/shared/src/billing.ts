@@ -56,9 +56,9 @@ export interface TokenTier {
 }
 
 export const TOKEN_TIERS: TokenTier[] = [
-  { minHold: 1000, discountPct: 10, label: "Bronze", perks: ["10% off all plans"] },
-  { minHold: 10000, discountPct: 25, label: "Silver", perks: ["25% off", "Early feature access"] },
-  { minHold: 100000, discountPct: 50, label: "Gold", perks: ["50% off", "Higher burst limits", "Priority support"] },
+  { minHold: 1000000, discountPct: 10, label: "Bronze", perks: ["10% off all plans"] },
+  { minHold: 5000000, discountPct: 25, label: "Silver", perks: ["25% off", "Early feature access"] },
+  { minHold: 25000000, discountPct: 50, label: "Gold", perks: ["50% off", "Higher burst limits", "Priority support"] },
 ];
 
 export function tokenTierFor(balance: number): TokenTier | null {

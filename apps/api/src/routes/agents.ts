@@ -287,7 +287,7 @@ agentsRouter.post("/jobs/run-next", agentAuth("research", { cost: 10 }), async (
 // Priced per call ($0.25): budgeted API key OR x402 micropayment (402).
 agentsRouter.post(
   "/ask",
-  x402Gate(0.25, "AintOnlyAI reasoning query with cited evidence"),
+  x402Gate("$0.25", "AintOnlyAI reasoning query with cited evidence", "/api/v1/agents/ask"),
   agentAuth("research", { cost: 10 }),
   zValidator("json", z.object({ question: z.string().min(4).max(500) })),
   async (c) => {
@@ -307,7 +307,7 @@ agentsRouter.post(
 // Priced per call ($0.50): budgeted API key OR x402 micropayment (402).
 agentsRouter.post(
   "/forecast",
-  x402Gate(0.5, "AintOnlyAI scenario forecast with explicit uncertainty"),
+  x402Gate("$0.50", "AintOnlyAI scenario forecast with explicit uncertainty", "/api/v1/agents/forecast"),
   agentAuth("research", { cost: 10 }),
   zValidator("json", z.object({ question: z.string().min(4).max(500) })),
   async (c) => {
@@ -402,6 +402,36 @@ agentsRouter.get("/watchlists/:id/events", agentAuth("research"), async (c) => {
     return all.some((id) => text.includes(id));
   });
   return c.json({ count: matched.length, results: matched.slice(0, 50) });
+});
+
+// Nightly review digest (§notifications): pending proposals, failed runs,
+// queue depths, quota incidents — emailed to NOTIFICATIONS_TO.
+agentsRouter.post("/digest", agentAuth("publish"), async (c) => {
+  const to = process.env.NOTIFICATIONS_TO ?? "";
+  if (!to) return c.json({ error: "NOTIFICATIONS_TO unconfigured" }, 501);
+  const { db } = await import("../db");
+  const { agentRuns } = await import("../db/schema");
+  const { eq, sql, desc } = await import("drizzle-orm");
+  const { sendEmail } = await import("../lib/email");
+  const pend = await db.execute(
+    sql`SELECT COUNT(*)::int AS n FROM proposals WHERE status = 'pending'`,
+  ).then((r) => Number(((r as any).rows ?? r)[0]?.n ?? 0));
+  const failed = await db
+    .select()
+    .from(agentRuns)
+    .where(eq(agentRuns.status, "failed"))
+    .orderBy(desc(agentRuns.startedAt))
+    .limit(10);
+  const appr = await db.execute(
+    sql`SELECT COUNT(*)::int AS n FROM proposals WHERE status = 'approved'`,
+  ).then((r) => Number(((r as any).rows ?? r)[0]?.n ?? 0));
+  const html = `<h2>AintOnlyAI nightly digest</h2>
+<p><strong>${pend}</strong> proposals pending review · <strong>${appr}</strong> monitored publishes outstanding.</p>
+<h3>Failed runs (${failed.length})</h3>
+${failed.map((f: any) => `<p><code>${f.agentId}/${f.type}</code> — ${String((f.metrics as any)?.error ?? "see metrics").slice(0, 160)}</p>`).join("") || "<p>None 🎉</p>"}
+<p><a href="https://aintonlyai.world/admin">Open the console →</a></p>`;
+  const r = await sendEmail({ to, subject: `AintOnlyAI digest: ${pend} pending, ${failed.length} failed`, html, tags: { kind: "digest" } });
+  return c.json({ ok: r.ok, reference_id: r.reference_id ?? null, error: r.error ?? null });
 });
 
 agentsRouter.get("/status", (c) => {

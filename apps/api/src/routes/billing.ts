@@ -15,6 +15,8 @@ const TOKEN_CONTRACT = () => process.env.TOKEN_CONTRACT ?? "";
 const RPCS: Record<string, string> = {
   ethereum: process.env.RPC_ETHEREUM ?? process.env.RPC_URL ?? "",
   base: process.env.RPC_BASE ?? process.env.RPC_URL ?? "",
+  // AintOnlyAI token lives on Robinhood chain — operator supplies RPC_ROBINHOOD.
+  robinhood: process.env.RPC_ROBINHOOD ?? "",
 };
 
 async function rpc(chain: string, method: string, params: unknown[]): Promise<any> {
@@ -90,11 +92,14 @@ async function fulfillPurchase(opts: {
   email?: string | null;
 }): Promise<{ key_id: string | null }> {
   let keyId = opts.keyId ?? null;
+  let freshPlaintext: string | null = null;
   if (!keyId && opts.email) {
-    // New customer: issue a read key, then upgrade it below.
+    // New customer: issue a key, then upgrade it below. Plaintext goes out
+    // exactly once, by email — never re-rendered afterwards.
     const { hashKey } = await import("../lib/auth");
     const { randomBytes } = await import("crypto");
     const key = `ak_${randomBytes(24).toString("hex")}`;
+    freshPlaintext = key;
     const [row] = await db
       .insert(apiKeys)
       .values({
@@ -138,6 +143,32 @@ async function fulfillPurchase(opts: {
     status: "finished",
     metrics: { provider: opts.provider, plan: opts.plan, key_id: keyId, amount_usd: opts.amountUsd },
   });
+  // Receipt email (best-effort, never blocks fulfillment).
+  if (opts.email && opts.email.includes("@")) {
+    const { sendEmail, receiptHtml } = await import("../lib/email");
+    void sendEmail({
+      to: opts.email,
+      subject: `AintOnlyAI ${opts.plan} — receipt`,
+      html: receiptHtml({
+        plan: opts.plan,
+        amount: opts.amountUsd != null ? String(opts.amountUsd) : "0",
+        currency: opts.currency ?? "USD",
+      }),
+      text: `AintOnlyAI ${opts.plan} active. Charged ${opts.amountUsd ?? 0} ${opts.currency ?? "USD"}.`,
+      tags: { kind: "receipt", plan: opts.plan },
+    }).catch(() => {});
+    // New-customer key delivery: exactly once, by email only.
+    if (freshPlaintext) {
+      const { sendEmail: send2, keyDeliveryHtml } = await import("../lib/email");
+      void send2({
+        to: opts.email,
+        subject: "Your AintOnlyAI API key",
+        html: keyDeliveryHtml({ key: freshPlaintext, tier: opts.plan, agentId: keyId ?? "" }),
+        text: `Your AintOnlyAI API key (${opts.plan}): ${freshPlaintext} — store it now, shown once.`,
+        tags: { kind: "key-delivery" },
+      }).catch(() => {});
+    }
+  }
   return { key_id: keyId };
 }
 

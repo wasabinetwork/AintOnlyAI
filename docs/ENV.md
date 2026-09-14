@@ -30,6 +30,7 @@ repo. `.env` files are gitignored; `.env.example` documents every key.
 | `RPC_ETHEREUM` / `RPC_BASE` / `RPC_URL` | EVM RPCs (balance checks, receipt verification). |
 | `EMBEDDING_MODEL` | Embeddings model for semantic search (default `text-embedding-3-small`); served by `OPENAI_BASE_URL/embeddings`. |
 | `AGENT_PUBLISH_KEY` | Scoped `publish`-tier key for schedules (preferred over `ADMIN_API_KEY`); same shape, fewer privileges. |
+| `MAILEROO_SENDING_KEY` / `MAIL_FROM` / `NOTIFICATIONS_TO` | Transactional email (receipts, key delivery, quota alerts, nightly digest). |
 | `EXA_API_KEY` | Web search (Exa) — used if `TAVILY_API_KEY` is absent. |
 | `GITHUB_TOKEN` | Optional: raises GitHub connector quota (works keyless at low volume). |
 | `GOVINFO_API_KEY` | Optional: GovInfo documents (free signup; connector skipped if unset). |

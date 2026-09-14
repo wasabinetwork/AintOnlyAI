@@ -65,6 +65,17 @@ keysRouter.post(
       status: "finished",
       metrics: { key_id: row.id, agent_id: row.agentId, permissions: body.permissions },
     });
+    // Key delivery by email when the owner contact is an email address.
+    if (body.ownerContact && body.ownerContact.includes("@")) {
+      const { sendEmail, keyDeliveryHtml } = await import("../lib/email");
+      void sendEmail({
+        to: body.ownerContact,
+        subject: "Your AintOnlyAI API key",
+        html: keyDeliveryHtml({ key, tier: (body as any).tier ?? "developer", agentId: row.agentId ?? "" }),
+        text: `Your AintOnlyAI API key: ${key} — store it now, shown once.`,
+        tags: { kind: "key-delivery" },
+      }).catch(() => {});
+    }
     return c.json({ ...row, key }, 201);
   },
 );

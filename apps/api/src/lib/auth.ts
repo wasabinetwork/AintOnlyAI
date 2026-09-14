@@ -217,6 +217,32 @@ async function emitQuota(
 ): Promise<void> {
   const { emitEvent } = await import("./events");
   await emitEvent(type, null, { key_id: keyId, limit, remaining });
+  // Email the key owner when contactable (best-effort).
+  try {
+    const [row] = await db
+      .select({ ownerContact: apiKeys.ownerContact, tier: apiKeys.tier })
+      .from(apiKeys)
+      .where(eq(apiKeys.id, keyId))
+      .limit(1);
+    const email = row?.ownerContact ?? "";
+    if (email.includes("@")) {
+      const { sendEmail, quotaHtml } = await import("./email");
+      await sendEmail({
+        to: email,
+        subject: `AintOnlyAI quota ${type === "quota.warning" ? "warning" : "exhausted"}`,
+        html: quotaHtml({
+          kind: type === "quota.warning" ? "warning (80% used)" : "exhausted",
+          limit,
+          remaining,
+          plan: (row as any)?.tier ?? "developer",
+        }),
+        text: `AintOnlyAI quota ${type}: ${remaining}/${limit} remaining. Upgrade: https://aintonlyai.world/pricing`,
+        tags: { kind: type },
+      }).catch(() => {});
+    }
+  } catch {
+    // quota email never breaks auth
+  }
 }
 
 async function logAuthFailure(c: Context, status: number, reason: string, keyId?: string): Promise<void> {

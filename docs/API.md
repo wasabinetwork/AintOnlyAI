@@ -144,6 +144,7 @@ Two credential kinds exist:
 | POST | `/agents/lowconf/scan` | `{ limit }` → re-research lowest-confidence rows. |
 | POST | `/agents/conflicts/recheck` | `{ limit }` → counter-evidence `conflict_watch` proposals for contradicted rows. |
 | POST | `/agents/monitored/recheck` | `{ limit }` → re-verify past-deadline Tier-B publishes; reports verdicts. |
+| POST | `/agents/digest` | **Publish tier.** Nightly review digest email (`NOTIFICATIONS_TO`). |
 | POST | `/agents/jobs/enqueue` | `{type, payload?, idempotency?}` → durable job (`202`; overlapping ticks dedupe). Types: monitor, announcements_scan, releases_scan, lowconf_scan, enrich_backlog, summarize_backlog, conflicts_recheck, monitored_recheck, adjacency_reconcile, criticality_reconcile. |
 | GET | `/agents/jobs` | Job queue (`?status=`, failed rows are the DLQ). |
 | POST | `/agents/jobs/run-next` | `{types[]?}` → atomically claim + run the oldest queued job (retry/backoff server-side). |
