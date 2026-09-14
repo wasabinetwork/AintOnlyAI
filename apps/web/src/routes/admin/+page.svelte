@@ -68,8 +68,8 @@
       {/if}
       {#each data.keys as k}
         <div class="rel">
-          <span><strong>{k.name}</strong> · {(k.permissions ?? []).join(", ")} · {k.rateLimit}/h</span>
-          <span class="meta">{k.createdAt?.slice(0, 10) ?? ""}</span>
+          <span><strong>{k.name}</strong> · {(k.permissions ?? []).join(", ")} · {k.rateLimit}/h{#if k.agentId} · <code>{k.agentId}</code>{/if}</span>
+          <span class="meta">{k.createdAt?.slice(0, 10) ?? ""}{#if k.lastUsedAt} · used {k.lastUsedAt.slice(0, 10)}{/if}{#if k.expiresAt} · exp {k.expiresAt.slice(0, 10)}{/if}</span>
           <form method="POST" action="?/revokeKey" on:submit={(e) => !confirm(`Revoke key "${k.name}"?`) && e.preventDefault()} style="margin-left:auto;">
             <input type="hidden" name="id" value={k.id} /><button class="btn reject">Revoke</button>
           </form>
@@ -95,6 +95,7 @@
         />
         <label class="meta" style="display:flex; align-items:center; gap:4px;"><input type="checkbox" name="permissions" value="research" checked /> research</label>
         <label class="meta" style="display:flex; align-items:center; gap:4px;"><input type="checkbox" name="permissions" value="propose" /> propose</label>
+        <label class="meta" style="display:flex; align-items:center; gap:4px;"><input type="checkbox" name="permissions" value="publish" /> publish</label>
         <button style="background:var(--accent); color:#fff; border:none; padding:0 22px; border-radius:10px; font-weight:600; cursor:pointer;">Issue key</button>
       </form>
     </div>

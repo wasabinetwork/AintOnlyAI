@@ -15,46 +15,58 @@ jobs:
     steps:
       - name: Enqueue nightly jobs
         run: |
+          KEY="${{ secrets.AGENT_PUBLISH_KEY }}"
+          KEY="${KEY:-${{ secrets.ADMIN_API_KEY }}}"
           DAY=$(date +%F)
           for SPEC in "monitor:{\"limit\":10}" "summarize_backlog:{\"limit\":5}" "enrich_backlog:{\"limit\":5}" "adjacency_reconcile:{\"limit\":100}" "criticality_reconcile:{\"limit\":100}"; do
             TYPE="${SPEC%%:*}"
             PAYLOAD="${SPEC#*:}"
             curl -f --max-time 60 -X POST "https://api.aintonlyai.world/api/v1/agents/jobs/enqueue" \
-              -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
+              -H "x-api-key: ${KEY}" \
               -H "content-type: application/json" \
               -d "{\"type\":\"$TYPE\",\"payload\":$PAYLOAD,\"idempotency\":\"nightly-$DAY-$TYPE\"}"
           done
       - name: Run queued jobs (monitor x10)
         run: |
+          KEY="${{ secrets.AGENT_PUBLISH_KEY }}"
+          KEY="${KEY:-${{ secrets.ADMIN_API_KEY }}}"
           curl -f --max-time 2400 -X POST "https://api.aintonlyai.world/api/v1/agents/jobs/run-next" \
-            -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
+            -H "x-api-key: ${KEY}" \
             -H "content-type: application/json" \
             -d '{"types":["monitor"]}'
       - name: Run queued jobs (summaries + enrichment backlogs)
         run: |
+          KEY="${{ secrets.AGENT_PUBLISH_KEY }}"
+          KEY="${KEY:-${{ secrets.ADMIN_API_KEY }}}"
           curl -f --max-time 1800 -X POST "https://api.aintonlyai.world/api/v1/agents/jobs/run-next" \
-            -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
+            -H "x-api-key: ${KEY}" \
             -H "content-type: application/json" \
             -d '{"types":["summarize_backlog"]}'
           curl -f --max-time 1800 -X POST "https://api.aintonlyai.world/api/v1/agents/jobs/run-next" \
-            -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
+            -H "x-api-key: ${KEY}" \
             -H "content-type: application/json" \
             -d '{"types":["enrich_backlog"]}'
       - name: Run queued jobs (reconciles)
         run: |
+          KEY="${{ secrets.AGENT_PUBLISH_KEY }}"
+          KEY="${KEY:-${{ secrets.ADMIN_API_KEY }}}"
           curl -f --max-time 1200 -X POST "https://api.aintonlyai.world/api/v1/agents/jobs/run-next" \
-            -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
+            -H "x-api-key: ${KEY}" \
             -H "content-type: application/json" \
             -d '{"types":["adjacency_reconcile"]}'
           curl -f --max-time 1200 -X POST "https://api.aintonlyai.world/api/v1/agents/jobs/run-next" \
-            -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
+            -H "x-api-key: ${KEY}" \
             -H "content-type: application/json" \
             -d '{"types":["criticality_reconcile"]}'
       - name: Snapshot metrics for trend history
         run: |
+          KEY="${{ secrets.AGENT_PUBLISH_KEY }}"
+          KEY="${KEY:-${{ secrets.ADMIN_API_KEY }}}"
           curl -f --max-time 300 -X POST "https://api.aintonlyai.world/api/v1/browse/metrics/snapshot" \
-            -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}"
+            -H "x-api-key: ${KEY}"
       - name: Upload open dataset dump to R2
         run: |
+          KEY="${{ secrets.AGENT_PUBLISH_KEY }}"
+          KEY="${KEY:-${{ secrets.ADMIN_API_KEY }}}"
           curl -f --max-time 300 -X POST "https://api.aintonlyai.world/api/v1/export/dump" \
-            -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}"
+            -H "x-api-key: ${KEY}"

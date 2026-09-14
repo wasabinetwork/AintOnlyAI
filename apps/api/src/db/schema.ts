@@ -181,9 +181,14 @@ export const agentJobs = pgTable("agent_jobs", {
 export const apiKeys = pgTable("api_keys", {
   id: uuid("id").defaultRandom().primaryKey(),
   name: text("name").notNull(),
+  // Stable agent identity (§34): agents authenticate as this agent_id.
+  agentId: text("agent_id").unique(),
   keyHash: text("key_hash").notNull().unique(),
   permissions: jsonb("permissions").$type<string[]>().notNull().default(["read"]),
   rateLimit: integer("rate_limit").notNull().default(1000),
+  ownerContact: text("owner_contact"),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
+  lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -204,6 +209,19 @@ export const webhookSubscriptions = pgTable("webhook_subscriptions", {
   url: text("url").notNull(),
   eventTypes: jsonb("event_types").$type<string[]>().notNull().default([]),
   secret: text("secret").notNull().default(""),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Delivery log (§33 outbox tail): every webhook attempt persisted with
+// outcome — the DLQ is `status=failed` rows, replay re-fires them.
+export const webhookDeliveries = pgTable("webhook_deliveries", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  subscriptionId: text("subscription_id").references(() => webhookSubscriptions.id),
+  eventType: text("event_type").notNull(),
+  payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
+  status: text("status").notNull().default("pending"),
+  attempts: integer("attempts").notNull().default(0),
+  lastError: text("last_error"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

@@ -1,9 +1,11 @@
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
+import { eq, desc } from "drizzle-orm";
 import { db } from "../db";
-import { webhookSubscriptions } from "../db/schema";
-import { protect, agentAuth } from "../lib/auth";
+import { webhookSubscriptions, webhookDeliveries } from "../db/schema";
+import { protect, agentAuth, safeEqual } from "../lib/auth";
+import { replayDelivery } from "../lib/events";
 import { EVENT_TYPES, EVENT_DESCRIPTIONS } from "@aintonlyai/shared";
 
 export const webhooksRouter = new Hono();
@@ -45,9 +47,40 @@ webhooksRouter.post("/subscribe", agentAuth("propose"), zValidator("json", subsc
   return c.json({ id: row.id }, 201);
 });
 
+// Delivery log (§33 outbox tail): every attempt persisted; failed rows are
+// the DLQ. Admin-only (payloads may carry staged content).
+webhooksRouter.get("/deliveries", protect(), async (c) => {
+  const status = c.req.query("status");
+  const limit = Math.min(Number(c.req.query("limit") ?? 50) || 50, 200);
+  const rows = await db
+    .select()
+    .from(webhookDeliveries)
+    .where(status ? eq(webhookDeliveries.status, status) : undefined)
+    .orderBy(desc(webhookDeliveries.createdAt))
+    .limit(limit);
+  return c.json({ count: rows.length, results: rows });
+});
+
+webhooksRouter.post("/deliveries/:id/replay", protect(), async (c) => {
+  const id = c.req.param("id");
+  if (!id) return c.json({ error: "missing id" }, 400);
+  const r = await replayDelivery(id);
+  return c.json(r, r.ok ? 200 : 404);
+});
+
 webhooksRouter.get("/", protect(), async (c) => {
   const rows = await db.select().from(webhookSubscriptions).limit(200);
-  return c.json({ count: rows.length, results: rows });
+  // Secrets are never listed — only whether one is set.
+  return c.json({
+    count: rows.length,
+    results: rows.map((r) => ({
+      id: r.id,
+      url: r.url,
+      event_types: r.eventTypes,
+      has_secret: (r.secret ?? "") !== "",
+      created_at: r.createdAt,
+    })),
+  });
 });
 
 // POST /webhooks/mine — self-serve lookup for key holders: returns only the
@@ -60,7 +93,7 @@ webhooksRouter.post(
   async (c) => {
     const { secret } = c.req.valid("json");
     const rows = await db.select().from(webhookSubscriptions);
-    const mine = rows.filter((r) => r.secret !== "" && r.secret === secret);
+    const mine = rows.filter((r) => r.secret !== "" && safeEqual(r.secret, secret));
     return c.json({
       count: mine.length,
       results: mine.map((r) => ({ id: r.id, url: r.url, event_types: r.eventTypes })),

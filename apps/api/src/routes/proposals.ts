@@ -4,7 +4,7 @@ import { randomUUID } from "crypto";
 import { db } from "../db";
 import { proposals, entities, relationships, claims, sources, agentRuns, changeEvents } from "../db/schema";
 import { emitEvent } from "../lib/events";
-import { protect, agentAuth } from "../lib/auth";
+import { agentAuth } from "../lib/auth";
 import { resolveSourceType, publisherOf, reliabilityFor, normalizeUrl, contentHashFor, hostOf } from "../lib/sources";
 import { refreshAdjacency } from "../lib/adjacency";
 import { refreshCriticality } from "../lib/criticality";
@@ -402,6 +402,20 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
             ...(verifiedBatch ? { lastVerifiedAt: new Date() } : {}),
           })
           .where(eq(entities.id, existing.id));
+        // Curated merge is a mutation like any other (§33): one summary
+        // event naming the applied field groups (per-field before/after
+        // lives in change_events, linked by entity + time).
+        await emitEvent("entity.updated", existing.id, {
+          slug,
+          fields: [
+            ...(nextCategories ? ["categories"] : []),
+            ...(nextSubcategories ? ["subcategories"] : []),
+            ...(nextTags ? ["tags"] : []),
+            ...(nextAliases ? ["aliases"] : []),
+            "metrics",
+            "freshness",
+          ],
+        });
       } else if (verifiedBatch) {
         await db
           .update(entities)
@@ -510,7 +524,7 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
         updatedAt: new Date(),
       })
       .onConflictDoNothing();
-    emitEvent("entity.created", id, { name: slug, stub: true, type: declared });
+    await emitEvent("entity.created", id, { name: slug, stub: true, type: declared });
     idBySlug.set(slug, id);
     return id;
   }
@@ -662,20 +676,30 @@ export async function materialize(payload: any, opts?: { agentId?: string | null
       .onConflictDoNothing()
       .returning({ id: entities.id });
     if (evRow) {
-      await db.insert(claims).values({
-        id: `clm_${randomUUID()}`,
-        subjectEntityId: evRow.id,
-        predicate: "ENABLES",
-        objectEntityId: null,
-        objectText: (newsEvent.counterparty ?? newsEvent.company ?? null) as string | null,
-        statement: String(newsEvent.event ?? newsEvent.title ?? newsEvent.kind),
-        confidence: "0.7",
-        verified: false,
-        agentId: opts?.agentId ?? null,
-        sourceIds: evSrcIds,
-        validFrom: new Date(),
-        validTo: null,
-      });
+      await emitEvent("entity.created", evRow.id, { name: evSlug, event: true, kind: newsEvent.kind });
+      const [newsClaim] = await db
+        .insert(claims)
+        .values({
+          id: `clm_${randomUUID()}`,
+          subjectEntityId: evRow.id,
+          predicate: "ENABLES",
+          objectEntityId: null,
+          objectText: (newsEvent.counterparty ?? newsEvent.company ?? null) as string | null,
+          statement: String(newsEvent.event ?? newsEvent.title ?? newsEvent.kind),
+          confidence: "0.7",
+          verified: false,
+          agentId: opts?.agentId ?? null,
+          sourceIds: evSrcIds,
+          validFrom: new Date(),
+          validTo: null,
+        })
+        .returning({ id: claims.id });
+      if (newsClaim) {
+        await emitEvent("claim.created", evRow.id, {
+          claim_id: newsClaim.id,
+          statement: String(newsEvent.event ?? newsEvent.title ?? newsEvent.kind).slice(0, 140),
+        });
+      }
       await emitEvent(newsEvent.kind, evRow.id, {
         title: newsEvent.title,
         url: newsEvent.url,
@@ -760,7 +784,7 @@ proposalsRouter.get("/:id", agentAuth("research"), async (c) => {
 // monitoring": materializes like approve, but records status `approved`
 // (distinct from `published`) with a watch deadline. The recheck job
 // re-verifies past-deadline rows; reviewers roll back via reject.
-proposalsRouter.post("/:id/approve-monitored", protect(), async (c) => {
+proposalsRouter.post("/:id/approve-monitored", agentAuth("publish"), async (c) => {
   const id = c.req.param("id");
   if (!id) return c.json({ error: "missing id" }, 400);
   const body = await c.req.json().catch(() => ({}));
@@ -785,7 +809,7 @@ proposalsRouter.post("/:id/approve-monitored", protect(), async (c) => {
   return c.json({ id, status: "approved", monitored_until: until, materialize: report });
 });
 
-proposalsRouter.post("/:id/approve", protect(), async (c) => {
+proposalsRouter.post("/:id/approve", agentAuth("publish"), async (c) => {
   const id = c.req.param("id");
   if (!id) return c.json({ error: "missing id" }, 400);
   const [row] = await db.select().from(proposals).where(eq(proposals.id, id)).limit(1);
@@ -803,7 +827,7 @@ proposalsRouter.post("/:id/approve", protect(), async (c) => {
   return c.json({ id, status: "published", materialize: report });
 });
 
-proposalsRouter.post("/:id/approve-selected", protect(), async (c) => {
+proposalsRouter.post("/:id/approve-selected", agentAuth("publish"), async (c) => {
   const id = c.req.param("id");
   if (!id) return c.json({ error: "missing id" }, 400);
   const [row] = await db.select().from(proposals).where(eq(proposals.id, id)).limit(1);
@@ -898,7 +922,7 @@ proposalsRouter.post("/:id/verify", agentAuth("research"), async (c) => {
   }
 });
 
-proposalsRouter.post("/:id/reject", protect(), async (c) => {
+proposalsRouter.post("/:id/reject", agentAuth("publish"), async (c) => {
   const id = c.req.param("id");
   if (!id) return c.json({ error: "missing id" }, 400);
   const [existing] = await db.select().from(proposals).where(eq(proposals.id, id)).limit(1);

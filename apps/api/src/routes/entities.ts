@@ -9,7 +9,7 @@ import {
   serializeSource,
 } from "../lib/serialize";
 import { PREDICATES, canonicalCategories, canonicalSubcategories } from "@aintonlyai/shared";
-import { protect } from "../lib/auth";
+import { agentAuth } from "../lib/auth";
 import { emitEvent } from "../lib/events";
 import { computeAdjacency } from "../lib/adjacency";
 import { computeCriticality, impactSimulation } from "../lib/criticality";
@@ -480,7 +480,7 @@ export function buildTypeRouter(type: string) {
 // subcategories, fills empty winner fields (incl. ticker + metrics union),
 // records the merge as a change-event, then deletes the loser row. The
 // winner Timeline shows absorbed transitions. Returns counts.
-entitiesRouter.post("/:id/merge", protect(), async (c) => {
+entitiesRouter.post("/:id/merge", agentAuth("publish"), async (c) => {
   const loserSlug = c.req.param("id");
   if (!loserSlug) return c.json({ error: "missing id" }, 400);
   const body = await c.req.json().catch(() => ({}));
@@ -595,7 +595,7 @@ entitiesRouter.post("/:id/merge", protect(), async (c) => {
 // resolved, unknowns dropped, free-form subs only under open-vocabulary
 // categories) and records the transition as change-events. This is the
 // backfill path for taxonomy evolution (e.g. data_centers -> cloud).
-entitiesRouter.post("/:id/retaxonomize", protect(), async (c) => {
+entitiesRouter.post("/:id/retaxonomize", agentAuth("publish"), async (c) => {
   const idOrSlug = c.req.param("id");
   if (!idOrSlug) return c.json({ error: "missing id" }, 400);
   const body = await c.req.json().catch(() => ({}));
@@ -639,6 +639,11 @@ entitiesRouter.post("/:id/retaxonomize", protect(), async (c) => {
     .update(entities)
     .set({ categories, subcategories, updatedAt: new Date() })
     .where(eq(entities.id, row.id));
+  await emitEvent("entity.updated", row.id, {
+    slug: row.slug,
+    fields: ["categories", "subcategories"],
+    via: "retaxonomize",
+  });
   return c.json({ slug: row.slug, changed: true, categories, subcategories });
 });
 
@@ -648,7 +653,7 @@ entitiesRouter.post("/:id/retaxonomize", protect(), async (c) => {
 // stay queryable via history/evidence endpoints. A `status` change-event
 // records the tombstoning. Deletions stay deliberate, confirm-guarded,
 // curator-driven acts — they just stop destroying history.
-entitiesRouter.delete("/:id", protect(), async (c) => {
+entitiesRouter.delete("/:id", agentAuth("publish"), async (c) => {
   const idOrSlug = c.req.param("id");
   if (!idOrSlug) return c.json({ error: "missing id" }, 400);
   const [row] = await db

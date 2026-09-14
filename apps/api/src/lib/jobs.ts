@@ -68,6 +68,15 @@ export async function claimJob(types?: string[]): Promise<typeof agentJobs.$infe
   return (job as typeof agentJobs.$inferSelect | undefined) ?? null;
 }
 
+// Release a wrongly-claimed job back to queued WITHOUT consuming an
+// attempt (used for privilege mismatches, not failures).
+export async function releaseJob(id: string): Promise<void> {
+  await db
+    .update(agentJobs)
+    .set({ status: "queued", claimedAt: null })
+    .where(eq(agentJobs.id, id));
+}
+
 export async function completeJob(id: string, runId?: string): Promise<void> {
   await db
     .update(agentJobs)

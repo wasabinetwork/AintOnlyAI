@@ -181,7 +181,11 @@ const doc = {
       },
     },
     "/webhooks/mine": { post: { summary: "Self-serve subscription lookup (propose tier)", security: [{ apiKey: [] }], responses: { "200": { description: "OK" } } } },
-    "/webhooks": { get: { summary: "All subscriptions (admin)", security: [{ apiKey: [] }, { bearer: [] }], responses: { "200": { description: "OK" } } } },
+    "/webhooks": { get: { summary: "All subscriptions, secrets masked (admin)", security: [{ apiKey: [] }, { bearer: [] }], responses: { "200": { description: "OK" } } } },
+    "/webhooks/deliveries": { get: { summary: "Delivery log (?status=; admin)", security: [{ apiKey: [] }, { bearer: [] }], responses: { "200": { description: "OK" } } } },
+    "/webhooks/deliveries/{id}/replay": { post: { summary: "Re-fire failed delivery (admin)", security: [{ apiKey: [] }, { bearer: [] }], parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }], responses: { "200": { description: "OK" }, "404": { description: "Not found" } } } },
+    "/browse/search/suggest": { get: { summary: "Prefix autocomplete", parameters: [{ name: "q", in: "query", required: true, schema: { type: "string" } }, { name: "limit", in: "query", schema: { type: "integer" } }], responses: { "200": { description: "Suggestions" } } } },
+    "/browse/embeddings/backfill": { post: { summary: "Backfill entity embeddings (publish tier)", security: [{ apiKey: [] }], responses: { "200": { description: "OK" }, "501": { description: "No vector/embedding provider" } } } },
     "/webhooks/events": { get: { summary: "Event catalogue (public)", responses: { "200": { description: "OK" } } } },
     "/keys": {
       get: { summary: "List keys (admin)", security: [{ apiKey: [] }], responses: { "200": { description: "OK" } } },

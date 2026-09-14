@@ -7,8 +7,11 @@ export const load: PageLoad = async ({ url, fetch }) => {
   const category = url.searchParams.get("category") ?? "";
   const type = url.searchParams.get("type") ?? "";
   const sort = url.searchParams.get("sort") ?? "";
+  const subcategory = url.searchParams.get("subcategory") ?? "";
   const verified = url.searchParams.get("verified") === "1";
-  const extra = `${type ? `&type=${encodeURIComponent(type)}` : ""}${sort ? `&sort=${encodeURIComponent(sort)}` : ""}${verified ? "&verified=1" : ""}`;
+  const hasTicker = url.searchParams.get("has_ticker") === "1";
+  const hideStubs = url.searchParams.get("hide_stubs") === "1";
+  const extra = `${type ? `&type=${encodeURIComponent(type)}` : ""}${sort ? `&sort=${encodeURIComponent(sort)}` : ""}${subcategory ? `&subcategory=${encodeURIComponent(subcategory)}` : ""}${verified ? "&verified=1" : ""}${hasTicker ? "&has_ticker=1" : ""}${hideStubs ? "&hide_stubs=1" : ""}`;
   let results: Entity[];
   let groups: Record<string, any[]> | null = null;
   if (q) {
@@ -37,5 +40,5 @@ export const load: PageLoad = async ({ url, fetch }) => {
     "/api/v1/browse/categories",
     fetch,
   ).catch(() => ({ results: [] as { category: string; count: number }[] }));
-  return { q, category, type, sort, verified, results, groups, categories: cats.results };
+  return { q, category, type, sort, subcategory, verified, hasTicker, hideStubs, results, groups, categories: cats.results };
 };

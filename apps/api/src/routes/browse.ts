@@ -2,7 +2,8 @@ import { Hono } from "hono";
 import { eq, and, sql, desc, inArray } from "drizzle-orm";
 import { db } from "../db";
 import { entities, relationships, claims, sources, changeEvents, metricSnapshots, events } from "../db/schema";
-import { protect } from "../lib/auth";
+import { agentAuth } from "../lib/auth";
+import { emitEvent } from "../lib/events";
 import { parsePagination } from "./entities";
 import {
   serializeSource,
@@ -12,208 +13,44 @@ import {
 } from "../lib/serialize";
 import { contentHashFor, reliabilityFor } from "../lib/sources";
 import { nextResearchDate } from "../lib/freshness";
+import { runSearch, suggest, searchStats, embedQuery, resetFulltextCaps } from "../lib/graph-search";
 
 export const browseRouter = new Hono();
 
-// GET /api/v1/search?q= — research-tool search: tokenized multi-word AND
-// matching, relevance ranking, grouped payload (entities by family +
-// relationships + research + recent developments), flat `results` for compat.
-const SEARCH_TELEMETRY = { queries: 0, totalMs: 0, last: null as null | { q: string; count: number; ms: number } };
-
-const GROUP_OF: Record<string, string> = {
-  company: "companies",
-  organization: "companies",
-  fund: "companies",
-  investment: "companies",
-  technology: "technologies",
-  semiconductor: "technologies",
-  hardware_component: "technologies",
-  research_lab: "labs",
-  university: "labs",
-  product: "products",
-  facility: "facilities",
-  data_center: "facilities",
-  energy_project: "facilities",
-  project: "projects",
-  github_repository: "projects",
-};
-const RESEARCH_TYPES = ["paper", "dataset", "research_lab", "university", "github_repository", "standard"];
-
-function tokenize(q: string): string[] {
-  return q.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((t) => t.length > 1);
-}
-
-// Full-text capability probe (cached): pg_trgm extension + search_tsv column.
-// Coolify Postgres has them after ensureSchemaColumns; local DBs may not.
-let FT_CAPS: { trgm: boolean; tsv: boolean } | null = null;
-async function fulltextCaps(): Promise<{ trgm: boolean; tsv: boolean }> {
-  if (FT_CAPS) return FT_CAPS;
-  try {
-    const r = (await db.execute(sql`
-      SELECT
-        (SELECT count(*)::int FROM pg_extension WHERE extname = 'pg_trgm') AS trgm,
-        (SELECT count(*)::int FROM information_schema.columns WHERE table_name = 'entities' AND column_name = 'search_tsv') AS tsv
-    `)) as any;
-    const row = (r.rows ?? r)[0] ?? {};
-    FT_CAPS = { trgm: Number(row.trgm) > 0, tsv: Number(row.tsv) > 0 };
-  } catch {
-    FT_CAPS = { trgm: false, tsv: false };
-  }
-  return FT_CAPS;
-}
-
+// GET /api/v1/search?q= — delegated to the dedicated search layer
+// (lib/graph-search.ts): tokenized recall, hybrid ranking, grouped payload.
 browseRouter.get("/search", async (c) => {
-  const started = Date.now();
   const q = (c.req.query("q") ?? "").trim();
   const { limit, offset } = parsePagination(c, 30, 100);
   const sortRaw = c.req.query("sort");
-  const sort = sortRaw === "recent" || sortRaw === "connections" ? sortRaw : "relevance";
-  const tokens = tokenize(q);
-  const filters: any[] = [sql`${entities.status} <> 'deleted'`];
-  // Tokenized AND: every token must hit name, description, or categories.
-  // ("optical AI infrastructure" matches optics rows without the phrase.)
-  for (const t of tokens) {
-    const like = `%${t}%`;
-    filters.push(
-      sql`(${entities.name} ILIKE ${like} OR ${entities.description} ILIKE ${like} OR ${entities.categories}::text ILIKE ${like})`,
-    );
-  }
-  const type = c.req.query("type");
-  if (type) filters.push(eq(entities.type, type));
-  const category = c.req.query("category");
-  if (category) filters.push(sql`${entities.categories} @> to_jsonb(ARRAY[${category}])`);
-  const subcategory = c.req.query("subcategory");
-  if (subcategory) filters.push(sql`${entities.subcategories} @> to_jsonb(ARRAY[${subcategory}])`);
-  if (c.req.query("verified") === "1") filters.push(sql`${entities.lastVerifiedAt} IS NOT NULL`);
-  if (c.req.query("has_ticker") === "1") {
-    filters.push(sql`${entities.ticker} IS NOT NULL AND ${entities.ticker} <> ''`);
-  }
-  if (c.req.query("hide_stubs") === "1") {
-    filters.push(sql`jsonb_array_length(${entities.categories}) > 0`);
-  }
-  const where = filters.length ? and(...filters) : undefined;
-  const fullLike = `%${q}%`;
-  const caps = await fulltextCaps();
-  // Ranked ordering: tsvector rank first when available, then exact-phrase
-  // name match, verified stamp, adjacency score, recency.
-  const relevanceOrder =
-    caps.tsv && tokens.length > 0
-      ? sql`ts_rank(search_tsv, plainto_tsquery('english', ${q})) DESC, CASE WHEN ${entities.name} ILIKE ${fullLike} THEN 0 ELSE 1 END, CASE WHEN ${entities.lastVerifiedAt} IS NOT NULL THEN 0 ELSE 1 END, ${entities.aiAdjacencyScore} DESC NULLS LAST, ${entities.updatedAt} DESC`
-      : sql`CASE WHEN ${entities.name} ILIKE ${fullLike} THEN 0 ELSE 1 END, CASE WHEN ${entities.lastVerifiedAt} IS NOT NULL THEN 0 ELSE 1 END, ${entities.aiAdjacencyScore} DESC NULLS LAST, ${entities.updatedAt} DESC`;
-  const orderBy =
-    sort === "recent"
-      ? desc(entities.updatedAt)
-      : sort === "connections"
-        ? sql`${entities.aiAdjacencyScore} DESC NULLS LAST`
-        : relevanceOrder;
-  const totalRows = await db
-    .select({ n: sql<number>`COUNT(*)::int` })
-    .from(entities)
-    .where(where);
-  const total = Number((totalRows as any[])[0]?.n ?? (totalRows as any).rows?.[0]?.n ?? 0);
-  const rows = await db.select().from(entities).where(where).orderBy(orderBy).limit(limit).offset(offset);
-  const flat = rows.map(serializeEntity);
+  return c.json(
+    await runSearch({
+      q,
+      type: c.req.query("type"),
+      category: c.req.query("category"),
+      subcategory: c.req.query("subcategory"),
+      country: c.req.query("country"),
+      verified: c.req.query("verified") === "1",
+      hasTicker: c.req.query("has_ticker") === "1",
+      hideStubs: c.req.query("hide_stubs") === "1",
+      sort: sortRaw === "recent" || sortRaw === "connections" ? sortRaw : "relevance",
+      limit,
+      offset,
+    }),
+  );
+});
 
-  // Groups: computed from a capped pool (200) of top-ranked matches.
-  const pool = await db.select().from(entities).where(where).orderBy(orderBy).limit(200);
-  const poolIds = pool.map((e) => e.id);
-  const groups: Record<string, unknown[]> = {
-    companies: [],
-    technologies: [],
-    labs: [],
-    products: [],
-    facilities: [],
-    projects: [],
-    other: [],
-    relationships: [],
-    research: [],
-    recent_developments: [],
-  };
-  for (const e of pool) {
-    const g = GROUP_OF[e.type] ?? "other";
-    if ((groups[g] as unknown[]).length < 8) (groups[g] as unknown[]).push(serializeEntity(e));
-    if (RESEARCH_TYPES.includes(e.type) && (groups.research as unknown[]).length < 8) {
-      (groups.research as unknown[]).push(serializeEntity(e));
-    }
-  }
-  if (poolIds.length > 0) {
-    const relRows = await db
-      .select()
-      .from(relationships)
-      .where(sql`${relationships.subjectId} IN ${poolIds} OR ${relationships.objectId} IN ${poolIds}`)
-      .limit(20);
-    groups.relationships = relRows.map(serializeRelationship);
-  }
-  if (tokens.length > 0) {
-    const claimConds: any[] = [];
-    for (const t of tokens) {
-      claimConds.push(sql`${claims.statement} ILIKE ${`%${t}%`}`);
-    }
-    const claimRows = await db
-      .select()
-      .from(claims)
-      .where(and(...claimConds))
-      .orderBy(sql`${claims.verified} DESC, ${claims.createdAt} DESC`)
-      .limit(10);
-    groups.recent_developments = claimRows.map(serializeClaim);
-    // Typed news events whose payload text matches all tokens (kind in the
-    // row; event-time ordered). Merged ahead of claims below by the UI.
-    const evConds: any[] = [];
-    for (const t of tokens) {
-      evConds.push(sql`${events.payload}::text ILIKE ${`%${t}%`}`);
-    }
-    try {
-      const evRows = await db
-        .select()
-        .from(events)
-        .where(and(...evConds))
-        .orderBy(desc(events.createdAt))
-        .limit(5);
-      groups.recent_developments = [
-        ...evRows.map((e) => ({
-          id: e.id,
-          kind: "news_event",
-          news_kind: e.type,
-          title: ((e.payload ?? {}) as any).title ?? ((e.payload ?? {}) as any).statement ?? e.type,
-          url: ((e.payload ?? {}) as any).url ?? null,
-          created_at: e.createdAt,
-        })),
-        ...(groups.recent_developments as unknown[]),
-      ].slice(0, 10);
-    } catch {
-      // events payload shape edge — claims group still stands
-    }
-  }
-  // Typo fallback ("did you mean"): trigram similarity over names when
-  // nothing matched. "nvdia" → NVIDIA.
-  let suggestion: { name: string; slug: string; type: string } | null = null;
-  if (total === 0 && caps.trgm && q.length >= 3) {
-    try {
-      const sug = (await db.execute(sql`
-        SELECT name, slug, type FROM entities
-        WHERE name % ${q} AND jsonb_array_length(categories) > 0 AND status <> 'deleted'
-        ORDER BY similarity(name, ${q}) DESC LIMIT 1
-      `)) as any;
-      const hit = (sug.rows ?? sug)[0];
-      if (hit) suggestion = { name: hit.name, slug: hit.slug, type: hit.type };
-    } catch {
-      suggestion = null;
-    }
-  }
-  const ms = Date.now() - started;
-  SEARCH_TELEMETRY.queries++;
-  SEARCH_TELEMETRY.totalMs += ms;
-  SEARCH_TELEMETRY.last = { q, count: total, ms };
-  return c.json({ count: total, results: flat, groups, suggestion });
+// GET /api/v1/search/suggest?q= — prefix autocomplete (§32).
+browseRouter.get("/search/suggest", async (c) => {
+  const q = c.req.query("q") ?? "";
+  const limit = Math.min(Number(c.req.query("limit") ?? 8) || 8, 20);
+  const results = await suggest(q, limit);
+  return c.json({ q, count: results.length, results });
 });
 
 // GET /api/v1/search/stats — query telemetry (in-memory since boot).
 browseRouter.get("/search/stats", (c) => {
-  return c.json({
-    queries: SEARCH_TELEMETRY.queries,
-    avg_ms: SEARCH_TELEMETRY.queries ? Math.round(SEARCH_TELEMETRY.totalMs / SEARCH_TELEMETRY.queries) : 0,
-    last: SEARCH_TELEMETRY.last,
-  });
+  return c.json(searchStats());
 });
 
 // GET /api/v1/categories
@@ -344,7 +181,7 @@ browseRouter.get("/sources/:id", async (c) => {
 // POST /api/v1/sources/backfill (admin-only) — one-off auditability
 // backfill: fills empty content_hash + default reliability on existing
 // source rows using the same v1 rules as materialize. Bounded per call.
-browseRouter.post("/sources/backfill", protect(), async (c) => {
+browseRouter.post("/sources/backfill", agentAuth("publish"), async (c) => {
   await ensureSchemaColumns();
   const limit = Math.min(Number(c.req.query("limit") ?? 500), 2000);
   const rows = await db
@@ -363,13 +200,14 @@ browseRouter.post("/sources/backfill", protect(), async (c) => {
       .where(eq(sources.id, r.id));
     updated++;
   }
+  await emitEvent("entity.updated", null, { backfill: "sources", updated }).catch(() => {});
   return c.json({ updated, remaining_hint: rows.length === limit ? "more remain, call again" : "done" });
 });
 
 // POST /api/v1/freshness/backfill (admin-only) — one-off timestamp repair:
 // rows with NULL last/next_research_at (seed/stub legacy) get
 // lastResearchedAt=createdAt and a kind-appropriate next deadline.
-browseRouter.post("/freshness/backfill", protect(), async (c) => {
+browseRouter.post("/freshness/backfill", agentAuth("publish"), async (c) => {
   const limit = Math.min(Number(c.req.query("limit") ?? 500), 2000);
   const rows = await db
     .select({ id: entities.id })
@@ -395,6 +233,7 @@ browseRouter.post("/freshness/backfill", protect(), async (c) => {
       .where(eq(entities.id, r.id));
     updated++;
   }
+  await emitEvent("entity.updated", null, { backfill: "freshness", updated }).catch(() => {});
   return c.json({ updated, remaining_hint: rows.length === limit ? "more remain, call again" : "done" });
 });
 
@@ -403,7 +242,7 @@ browseRouter.post("/freshness/backfill", protect(), async (c) => {
 // publication dates get valid_from = earliest cited published_at.
 // ?dry=1 previews without writing. NULL semantics documented: unknown,
 // never "since forever".
-browseRouter.post("/validity/backfill", protect(), async (c) => {
+browseRouter.post("/validity/backfill", agentAuth("publish"), async (c) => {
   const dry = c.req.query("dry") === "1";
   const limit = Math.min(Number(c.req.query("limit") ?? 500), 2000);
   const rows = await db
@@ -429,6 +268,41 @@ browseRouter.post("/validity/backfill", protect(), async (c) => {
     if (sample.length < 10) sample.push({ claim_id: r.id, valid_from: earliest.toISOString() });
   }
   return c.json({ dry, updated, sample, remaining_hint: rows.length === limit ? "more remain, call again" : "done" });
+});
+
+// POST /api/v1/embeddings/backfill (publish tier) — semantic layer fill:
+// embeds name+description for entities lacking vectors (bounded). Requires
+// an OpenAI-compatible embeddings endpoint (EMBEDDING_MODEL, default
+// text-embedding-3-small); rows stay NULL when unconfigured.
+browseRouter.post("/embeddings/backfill", agentAuth("publish"), async (c) => {
+  const limit = Math.min(Number(c.req.query("limit") ?? 20) || 20, 100);
+  let rows: { id: string; name: string; description: string }[];
+  try {
+    rows = (await db.execute(sql`
+      SELECT id, name, description FROM entities
+      WHERE embedding IS NULL AND status <> 'deleted' AND jsonb_array_length(categories) > 0
+      ORDER BY updated_at DESC NULLS LAST LIMIT ${limit}
+    `).then((r) => (r as any).rows ?? r)) as { id: string; name: string; description: string }[];
+  } catch {
+    return c.json({ error: "vector extension unavailable", updated: 0 }, 501);
+  }
+  let updated = 0;
+  const failures: string[] = [];
+  for (const r of rows) {
+    try {
+      const vec = await embedQuery(`${r.name}\n${r.description ?? ""}`);
+      if (!vec) {
+        failures.push(`${r.id}: no embedding provider`);
+        continue;
+      }
+      await db.execute(sql`UPDATE entities SET embedding = ${`[${vec.join(",")}]`}::vector WHERE id = ${r.id}`);
+      updated++;
+    } catch (err) {
+      failures.push(`${r.id}: ${String(err).slice(0, 120)}`);
+    }
+  }
+  resetFulltextCaps();
+  return c.json({ checked: rows.length, updated, failures: failures.slice(0, 10) });
 });
 
 // GET /api/v1/category-growth?window=30d — new entities per category inside
@@ -948,10 +822,31 @@ export async function ensureSchemaColumns() {
     }
   };
   await guarded(sql`CREATE EXTENSION IF NOT EXISTS pg_trgm`);
+  await guarded(sql`CREATE EXTENSION IF NOT EXISTS vector`);
+  // FTS recall covers name + description + aliases + ticker + categories
+  // (§32 entity resolution at query time). A generated column cannot be
+  // altered in place: detect the OLD shape (name+description only) by its
+  // generation expression and rebuild once.
+  try {
+    const expr = (await db.execute(sql`
+      SELECT pg_get_expr(adbin, adrelid) AS e FROM pg_attrdef
+      WHERE adrelid = 'entities'::regclass AND adnum = (
+        SELECT attnum FROM pg_attribute WHERE attrelid = 'entities'::regclass AND attname = 'search_tsv')`)) as any;
+    const cur = String((expr.rows ?? expr)[0]?.e ?? "");
+    if (cur && !cur.includes("aliases") && !cur.includes("ticker")) {
+      await db.execute(sql`ALTER TABLE entities DROP COLUMN search_tsv`);
+    }
+  } catch {
+    // expression check edge — fall through to creation
+  }
   await guarded(sql`
     ALTER TABLE entities ADD COLUMN IF NOT EXISTS search_tsv tsvector
-    GENERATED ALWAYS AS (to_tsvector('english', coalesce(name, '') || ' ' || coalesce(description, ''))) STORED
+    GENERATED ALWAYS AS (to_tsvector('english', coalesce(name, '') || ' ' || coalesce(description, '') || ' ' || coalesce(aliases::text, '') || ' ' || coalesce(ticker, '') || ' ' || coalesce(categories::text, ''))) STORED
   `);
+  // Semantic layer (§32): per-entity embedding + HNSW cosine index.
+  // Backfilled by POST /browse/embeddings/backfill; queries blend when set.
+  await guarded(sql`ALTER TABLE entities ADD COLUMN IF NOT EXISTS embedding vector(1536)`);
+  await guarded(sql`CREATE INDEX IF NOT EXISTS entities_embedding_hnsw_idx ON entities USING hnsw (embedding vector_cosine_ops)`);
   await guarded(sql`CREATE INDEX IF NOT EXISTS entities_search_tsv_idx ON entities USING GIN (search_tsv)`);
   await guarded(sql`CREATE INDEX IF NOT EXISTS entities_name_trgm_idx ON entities USING GIN (name gin_trgm_ops)`);
   await guarded(sql`CREATE INDEX IF NOT EXISTS entities_desc_trgm_idx ON entities USING GIN (description gin_trgm_ops)`);
@@ -968,6 +863,30 @@ export async function ensureSchemaColumns() {
   await guarded(sql`CREATE INDEX IF NOT EXISTS proposals_status_created_idx ON proposals (status, created_at DESC)`);
   await db.execute(sql`
     ALTER TABLE entities ADD COLUMN IF NOT EXISTS criticality_score INTEGER
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS webhook_deliveries (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      subscription_id TEXT,
+      event_type TEXT NOT NULL,
+      payload JSONB NOT NULL DEFAULT '{}',
+      status TEXT NOT NULL DEFAULT 'pending',
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await db.execute(sql`
+    ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS agent_id TEXT UNIQUE
+  `);
+  await db.execute(sql`
+    ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS owner_contact TEXT
+  `);
+  await db.execute(sql`
+    ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ
+  `);
+  await db.execute(sql`
+    ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS last_used_at TIMESTAMPTZ
   `);
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS agent_jobs (
@@ -1010,7 +929,7 @@ async function ensureSnapshotsTable() {
 
 // POST /api/v1/metrics/snapshot (protected) — persist the current metrics for
 // trend history. Called nightly after the monitor run + once manually at deploy.
-browseRouter.post("/metrics/snapshot", protect(), async (c) => {
+browseRouter.post("/metrics/snapshot", agentAuth("publish"), async (c) => {
   await ensureSnapshotsTable();
   const period = Math.min(Math.max(Number(c.req.query("period") ?? 30) || 30, 1), 365);
   const m = await computeMetrics(period);

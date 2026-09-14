@@ -1,7 +1,8 @@
 import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
-import { agentAuth, protect } from "../lib/auth";
+import { agentAuth } from "../lib/auth";
+import { emitEvent } from "../lib/events";
 import { runResearch, runDiscovery, runEnrich, extractResearch } from "../lib/agents";
 import { queueSummaryProposal } from "../lib/summarize";
 import { scanAnnouncements, scanReleases, TRIGGER_QUERIES } from "../lib/announce";
@@ -14,8 +15,8 @@ import {
   monitoredRecheckBatch,
   reconcileBatch,
 } from "../lib/batches";
-import { enqueueJob, claimJob, completeJob, failJob, dispatchJob } from "../lib/jobs";
-import { searchProvider } from "../lib/search";
+import { enqueueJob, claimJob, completeJob, failJob, releaseJob, dispatchJob } from "../lib/jobs";
+import { searchProvider } from "../lib/web-search";
 
 export const agentsRouter = new Hono();
 
@@ -200,19 +201,21 @@ agentsRouter.get("/triggers", (c) => {
 // entities (bounded). Scores persist only on change, each as a change-event.
 // Runs nightly after the monitor step; materialize already refreshes touched
 // entities inline, so this catches drift on untouched rows.
-agentsRouter.post("/adjacency/reconcile", protect(), async (c) => {
+agentsRouter.post("/adjacency/reconcile", agentAuth("publish"), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const limit = Math.min(Math.max(Number(body.limit ?? 50) || 50, 1), 200);
   const { count, ...rest } = await reconcileBatch("adjacency", limit);
+  await emitEvent("entity.updated", null, { reconcile: "adjacency", changed: count }).catch(() => {});
   return c.json({ count, ...rest }, 200);
 });
 
 // Criticality reconcile (spec §20): same pattern for the disappearance
 // score — NULLS FIRST so uncovered rows fill in, then stalest.
-agentsRouter.post("/criticality/reconcile", protect(), async (c) => {
+agentsRouter.post("/criticality/reconcile", agentAuth("publish"), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const limit = Math.min(Math.max(Number(body.limit ?? 50) || 50, 1), 200);
   const { count, ...rest } = await reconcileBatch("criticality", limit);
+  await emitEvent("entity.updated", null, { reconcile: "criticality", changed: count }).catch(() => {});
   return c.json({ count, ...rest }, 200);
 });
 
@@ -248,11 +251,27 @@ agentsRouter.get("/jobs", agentAuth("research"), async (c) => {
   return c.json({ count: rows.length, results: rows });
 });
 
+// Job types whose direct endpoints are admin-only stay admin-only through
+// the queue: non-admin callers get 403 instead of a privilege escalation.
+const ADMIN_JOB_TYPES = ["adjacency_reconcile", "criticality_reconcile"];
+
 agentsRouter.post("/jobs/run-next", agentAuth("research"), async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const types = Array.isArray(body.types) ? body.types.filter((t: unknown) => typeof t === "string") : undefined;
-  const job = await claimJob(types);
+  const ctx = c.get("agentKey" as never) as { permissions?: string[] } | undefined;
+  const isElevated = ctx?.permissions?.some((p) => p === "admin" || p === "publish") ?? false;
+  const allowed = isElevated
+    ? types
+    : types?.filter((t: string) => !ADMIN_JOB_TYPES.includes(t));
+  if (types && allowed && allowed.length === 0) {
+    return c.json({ error: "forbidden: job type requires publish" }, 403);
+  }
+  const job = await claimJob(allowed);
   if (!job) return c.json({ claimed: false }, 200);
+  if (!isElevated && ADMIN_JOB_TYPES.includes(job.type)) {
+    await releaseJob(job.id);
+    return c.json({ error: "forbidden: job type requires publish" }, 403);
+  }
   try {
     const out = await dispatchJob(job.type, (job.payload ?? {}) as Record<string, unknown>);
     await completeJob(job.id, out.runId);

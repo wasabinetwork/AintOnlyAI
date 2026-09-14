@@ -89,7 +89,7 @@ export const actions: Actions = {
     const f = await request.formData();
     const name = f.get("name")?.toString();
     if (!name) return fail(400, { error: "missing name" });
-    const permissions = f.getAll("permissions").map(String).filter((p) => ["read", "research", "propose"].includes(p));
+    const permissions = f.getAll("permissions").map(String).filter((p) => ["read", "research", "propose", "publish"].includes(p));
     const rateLimit = Math.min(Math.max(Number(f.get("rateLimit") ?? 1000) || 1000, 1), 100000);
     try {
       const created = await api(API, KEY, "/api/v1/keys", {

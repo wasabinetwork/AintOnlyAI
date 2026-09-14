@@ -4,7 +4,7 @@ import { entities, proposals } from "../db/schema";
 import { runResearch, runEnrich } from "./agents";
 import { queueSummaryProposal } from "./summarize";
 import { verifyProposal } from "./verify";
-import { webSearch } from "./search";
+import { webSearch } from "./web-search";
 import { startRun, finishRun } from "./runs";
 
 // Shared batch executors (§26 consumers): ONE implementation used by both

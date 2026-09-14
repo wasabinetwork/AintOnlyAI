@@ -3,7 +3,7 @@ import { db } from "../db";
 import { proposals, entities, relationships, claims } from "../db/schema";
 import { startRun, finishRun, failRun } from "./runs";
 import { chatJSON, defaultModel } from "./llm";
-import { webSearch, searchProvider, DEFAULT_EXCLUDED_DOMAINS } from "./search";
+import { webSearch, searchProvider, DEFAULT_EXCLUDED_DOMAINS } from "./web-search";
 import { classifySource, publisherOf } from "./sources";
 import { fetchByType } from "./connectors/index";
 import { verifyProposal } from "./verify";

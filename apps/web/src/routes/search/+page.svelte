@@ -1,10 +1,28 @@
 <script lang="ts">
   import type { PageData } from "./$types";
-  import { entityUrl } from "$lib/api";
+  import { API_BASE, entityUrl } from "$lib/api";
 
   export let data: PageData;
 
   let query = data.q;
+  let suggestItems: { name: string; slug: string; type: string }[] = [];
+  let suggestTimer: ReturnType<typeof setTimeout> | null = null;
+  async function onType() {
+    if (suggestTimer) clearTimeout(suggestTimer);
+    const v = query.trim();
+    if (v.length < 2) {
+      suggestItems = [];
+      return;
+    }
+    suggestTimer = setTimeout(async () => {
+      try {
+        const r = await fetch(`${API_BASE}/api/v1/browse/search/suggest?q=${encodeURIComponent(v)}`);
+        if (r.ok) suggestItems = (await r.json()).results ?? [];
+      } catch {
+        suggestItems = [];
+      }
+    }, 220);
+  }
 
   const TYPES = ["company", "technology", "product", "research_lab", "university", "facility", "data_center", "project", "fund", "organization"];
 
@@ -49,13 +67,43 @@
 <section class="section">
   <div class="container">
     <form class="search-bar" on:submit={submitSearch} style="max-width:100%;">
-      <input type="text" placeholder="e.g. optical AI infrastructure" bind:value={query} />
+      <input type="text" placeholder="e.g. optical AI infrastructure" bind:value={query} on:input={onType} autocomplete="off" />
       <button type="submit">Search</button>
     </form>
+    {#if suggestItems.length}
+      <div class="entity-list" style="margin-top:8px;">
+        {#each suggestItems.slice(0, 6) as s}
+          <a class="entity-row" href={`/${s.type}/${s.slug}`}>
+            <div>
+              <div>{s.name}</div>
+              <div class="meta">{s.type.replace(/_/g, " ")}</div>
+            </div>
+          </a>
+        {/each}
+      </div>
+    {/if}
     <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center; margin-top:10px;">
       <label class="meta" style="display:flex; align-items:center; gap:6px;">
         <input type="checkbox" checked={data.verified} on:change={(e) => setParam("verified", e)} />
         Verified only
+      </label>
+      <label class="meta" style="display:flex; align-items:center; gap:6px;">
+        <input type="checkbox" checked={data.hasTicker} on:change={(e) => setParam("has_ticker", e)} />
+        Has ticker
+      </label>
+      <label class="meta" style="display:flex; align-items:center; gap:6px;">
+        <input type="checkbox" checked={data.hideStubs} on:change={(e) => setParam("hide_stubs", e)} />
+        Hide stubs
+      </label>
+      <label class="meta" style="display:flex; align-items:center; gap:6px;">
+        Sub-area
+        <input
+          type="text"
+          placeholder="e.g. gpus"
+          value={data.subcategory}
+          on:change={(e) => setParam("subcategory", e)}
+          style="background:var(--surface-2); border:1px solid var(--border); color:var(--text); padding:4px 8px; border-radius:6px; width:110px;"
+        />
       </label>
       <label class="meta" style="display:flex; align-items:center; gap:6px;">
         Type

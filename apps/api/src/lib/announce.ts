@@ -2,7 +2,7 @@ import { randomUUID } from "crypto";
 import { eq, sql } from "drizzle-orm";
 import { db } from "../db";
 import { entities, proposals, sources, agentRuns } from "../db/schema";
-import { webSearch } from "./search";
+import { webSearch } from "./web-search";
 import { chatCompletion, defaultModel } from "./llm";
 import { runResearch } from "./agents";
 import { verifyProposal } from "./verify";

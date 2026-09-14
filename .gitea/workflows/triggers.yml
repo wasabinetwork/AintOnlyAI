@@ -15,12 +15,14 @@ jobs:
     steps:
       - name: Enqueue + run releases scan (hourly x5)
         run: |
+          KEY="${{ secrets.AGENT_PUBLISH_KEY }}"
+          KEY="${KEY:-${{ secrets.ADMIN_API_KEY }}}"
           HOUR=$(date +%F-%H)
           curl -f --max-time 60 -X POST "https://api.aintonlyai.world/api/v1/agents/jobs/enqueue" \
-            -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
+            -H "x-api-key: ${KEY}" \
             -H "content-type: application/json" \
             -d '{"type":"releases_scan","payload":{"limit":5},"idempotency":"hourly-'"$HOUR"'-releases"}'
           curl -f --max-time 1200 -X POST "https://api.aintonlyai.world/api/v1/agents/jobs/run-next" \
-            -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
+            -H "x-api-key: ${KEY}" \
             -H "content-type: application/json" \
             -d '{"types":["releases_scan"]}'

@@ -18,16 +18,18 @@ jobs:
       # Enqueued idempotently, then run via the durable-queue worker (§30).
       - name: Scan announcements (weekly x3, rotating trigger)
         run: |
+          KEY="${{ secrets.AGENT_PUBLISH_KEY }}"
+          KEY="${KEY:-${{ secrets.ADMIN_API_KEY }}}"
           TRIGGERS="facility facility_opening capacity_expansion funding acquisition ipo partnership product_launch earnings leadership publication regulatory patent production"
           IDX=$(( $(date +%V) % 14 ))
           TRIGGER=$(echo $TRIGGERS | cut -d' ' -f$((IDX + 1)))
           echo "trigger=$TRIGGER"
           WEEK=$(date +%F)
           curl -f --max-time 60 -X POST "https://api.aintonlyai.world/api/v1/agents/jobs/enqueue" \
-            -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
+            -H "x-api-key: ${KEY}" \
             -H "content-type: application/json" \
             -d "{\"type\":\"announcements_scan\",\"payload\":{\"limit\":3,\"trigger\":\"$TRIGGER\"},\"idempotency\":\"weekly-$WEEK-announce\"}"
           curl -f --max-time 2400 -X POST "https://api.aintonlyai.world/api/v1/agents/jobs/run-next" \
-            -H "x-api-key: ${{ secrets.ADMIN_API_KEY }}" \
+            -H "x-api-key: ${KEY}" \
             -H "content-type: application/json" \
             -d '{"types":["announcements_scan"]}'

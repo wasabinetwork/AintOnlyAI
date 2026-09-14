@@ -3,15 +3,21 @@
 ## Conventions
 - Base: `https://api.aintonlyai.world/api/v1`. Auth: `x-api-key` or
   `Authorization: Bearer` (agent keys `ak_…` with tiers
-  `read/research/propose/admin`, or the master `ADMIN_API_KEY`).
+  `read/research/propose/publish/admin`, or the master `ADMIN_API_KEY`).
+  Curated writes (approve, merge, retax, tombstone, reconciles, backfills,
+  snapshots, dumps) need the `publish` tier; key management stays
+  master-only.
 - Lists return `{count, results}`; singles return the object; graph/queues/
   metrics return documented shapes. Pagination: `limit` (≤200) + `offset`
   (≤5000), NaN-safe.
 - Errors return `{error, detail?}` with status: `400` bad input (incl.
-  sourceless claims, empty webhook types), `401` missing/unknown key or
-  unconfigured admin gate, `403` wrong tier, `404` not found, `409` proposal
-  closed, `429` hourly budget exhausted, `500` agent failure, `501` R2
-  unconfigured.
+  sourceless claims, empty webhook types), `401` missing/unknown/expired key
+  or unconfigured admin gate, `403` wrong tier, `404` not found, `409`
+  proposal closed, `429` hourly budget exhausted (with `Retry-After`), `500`
+  agent failure, `501` R2/vector unconfigured.
+- Search: tokenized recall + hybrid ranking (`ranking.weights` in every
+  response), grouped payload, `?country=` facet, prefix autocomplete at
+  `/browse/search/suggest`, semantic blend when embeddings are backfilled.
 
 Base path: `/api/v1`.
 
@@ -21,17 +27,22 @@ Two credential kinds exist:
 
 - **Master key** (`ADMIN_API_KEY`, admin tier): unlocks everything, including
   approve/reject, key management, and the scheduled jobs. Never share it.
-- **Agent keys** (`ak_…`, issued via `POST /keys`): tiered permissions —
-  `read` (default), `research` (research/discover/monitor/announcement-scan),
-  `propose` (adds ingestion + webhook subscription). Each key has an hourly
-  request budget (`rateLimit`, default 1000); over-budget calls get `429`.
-  Unknown keys get `401`, valid keys without the tier get `403`.
+- **Agent keys** (`ak_…`, issued via `POST /keys`): stable `agent_id`
+  identity + tiered permissions — `read` (default), `research`
+  (research/discover/monitor/scans/backlogs), `propose` (adds ingestion +
+  webhook subscription), `publish` (adds approve/merge/retax/tombstone/
+  reconciles/backfills/snapshots/dumps). Keys carry owner contact, optional
+  expiry, and last-used stamps; issuance/revocation and auth failures are
+  audit logged as `agent_runs` rows. Each key has an hourly request budget
+  (`rateLimit`, default 1000); over-budget calls get `429` + `Retry-After`.
+  Unknown/expired keys get `401`, valid keys without the tier get `403`.
+  Schedules should use scoped keys, not the master key.
 
 | Method | Path | Notes |
 |--------|------|-------|
-| POST | `/keys` | **Admin.** Issue a key: `{name, permissions[], rateLimit}`. Plaintext key shown **once**. |
-| GET | `/keys` | **Admin.** List keys (hashes never leave the server). |
-| DELETE | `/keys/:id` | **Admin.** Revoke immediately (lookups are per-request). |
+| POST | `/keys` | **Admin.** Issue key (`{name, agent_id?, permissions[], rateLimit?, ownerContact?, expiresInDays?}`; plaintext shown once). |
+| GET | `/keys` | **Admin.** List (hashes never leave; shows agent_id, expiry, last-used). |
+| DELETE | `/keys/:id` | **Admin.** Revoke immediately (lookups are per-request; audit logged). |
 
 ## Entities (public reads)
 | Method | Path | Notes |
@@ -128,8 +139,10 @@ Two credential kinds exist:
 |--------|------|-------|
 | POST | `/webhooks/subscribe` | `{url, event_types[], secret?}` → `201 {id}`. `event_types` must be non-empty and valid (see catalogue); empty/unknown → `400` with the valid list. |
 | POST | `/webhooks/mine` | `{secret}` → your subscriptions (self-serve audit, no admin needed). |
-| GET | `/webhooks` | **Admin.** All subscriptions. |
-| GET | `/webhooks/events` | Public catalogue of the 9 event types with descriptions. |
+| GET | `/webhooks` | **Admin.** All subscriptions (secrets masked). |
+| GET | `/webhooks/events` | Public catalogue of the 25 event types with descriptions. |
+| GET | `/webhooks/deliveries` | **Admin.** Delivery log (`?status=`; failed rows are the DLQ). |
+| POST | `/webhooks/deliveries/:id/replay` | **Admin.** Re-fire a failed delivery. |
 
 Subscribed events: `entity.created/updated/deleted`, `claim.created/changed`,
 `relationship.created/removed`, `source.added`, `research.completed`,
@@ -169,9 +182,13 @@ with your secret (`X-Webhook-Signature`, sha256).
   persisted on `payload.verification`. Any contradiction forces `needs_review`
   and blocks Tier-A auto-publish. Claim objects use entity-link XOR literal
   `object_text` (e.g. `"100MW"`).
-- Entity delete cascades emit `relationship.removed` / `claim.changed`
-  (removed) events — no silent row loss. `valid_from/to` stay NULL when the
-  evidence doesn't date them (never the materialize timestamp).
+- Entity deletes are tombstones: one `entity.deleted` event fires (with
+  retained rel/claim counts); related rows are kept, so no per-row
+  `relationship.removed` / `claim.changed` cascade — history stays intact.
+  `valid_from/to` stay NULL when the evidence doesn't date them (never the
+  materialize timestamp). Name mapping: `claim.changed` ≈ spec
+  `claim.updated`, `source.added` ≈ `source.ingested`,
+  `relationship.created` ≈ `relationship.discovered`.
 
 Definitions: researched = non-empty description; target period defaults to 30d
 (`?period=` overrides); automation is estimated as the share of entities with

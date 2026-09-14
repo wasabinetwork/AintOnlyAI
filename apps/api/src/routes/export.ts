@@ -13,7 +13,7 @@ import {
   metricSnapshots,
   webhookSubscriptions,
 } from "../db/schema";
-import { protect } from "../lib/auth";
+import { agentAuth } from "../lib/auth";
 import { ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { r2Enabled, r2, publicUrl, uploadBuffer } from "../lib/r2";
 import { serializeEntity, serializeRelationship, serializeClaim, serializeSource } from "../lib/serialize";
@@ -128,7 +128,7 @@ exportRouter.get("/dumps", async (c) => {
 // ops.jsonl (proposals/runs/jobs/events/history/snapshots/webhooks).
 // Restore = replay graph, then ops. The public ?format= dump stays
 // graph-only (dataset export, not backup).
-exportRouter.post("/dump", protect(), async (c) => {
+exportRouter.post("/dump", agentAuth("publish"), async (c) => {
   if (!r2Enabled || !r2) {
     return c.json({ ok: false, reason: "r2 unconfigured" }, 501);
   }

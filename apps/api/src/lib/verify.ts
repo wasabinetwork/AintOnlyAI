@@ -6,7 +6,7 @@ import { startRun, finishRun, failRun } from "./runs";
 import { emitEvent } from "./events";
 import { canonicalPredicate, isEntityType } from "@aintonlyai/shared";
 import { scoreIdentity } from "./identity";
-import { extractUrls } from "./search";
+import { extractUrls } from "./web-search";
 import { materialize, attachMaterializeReport } from "../routes/proposals";
 
 export interface VerifyCheck {
@@ -543,6 +543,15 @@ export async function tryAutoPublish(
     // Confidence gate (§22): auto-publish needs proposal confidence ≥ 0.6.
     // Human approve is unaffected — reviewers can still publish anything.
     if (Number(row.confidence ?? 0) < 0.6) return null;
+    // Explicit opt-in (§34): auto-publish fires for announcement/release
+    // watch rows, or any proposal carrying allow_auto_publish === true.
+    // Everything else waits for a human even when the numbers are perfect.
+    if (
+      row.researchType !== "announcement_watch" &&
+      row.researchType !== "release_watch" &&
+      payload?.allow_auto_publish !== true
+    )
+      return null;
     const srcs: any[] = payload.sources ?? [];
     const announced =
       row.researchType === "announcement_watch" ||
@@ -589,6 +598,7 @@ export async function tryAutoPublish(
         payload: { ...payload, auto_publish: receipt },
       })
       .where(eq(proposals.id, proposalId));
+    await emitEvent("proposal.published", proposalId, { auto: true, tier: "A" });
     return receipt;
   } catch (e) {
     console.error(`[verify] tryAutoPublish failed for ${proposalId}:`, e);
@@ -609,6 +619,12 @@ export async function tryAutoTierB(proposalId: string): Promise<{ at: string; re
     if (payload?.verification?.verdict !== "needs_review") return null;
     if (Number(row.confidence ?? 0) < 0.85) return null;
     if ((payload?.verification?.contradicts ?? []).length > 0) return null;
+    if (
+      row.researchType !== "announcement_watch" &&
+      row.researchType !== "release_watch" &&
+      payload?.allow_auto_publish !== true
+    )
+      return null;
     const srcs: any[] = payload.sources ?? [];
     const hosts = new Set(
       srcs

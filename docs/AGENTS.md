@@ -136,9 +136,14 @@ Pre-typed results flow through extraction with provenance intact.
 ## External-agent quickstart
 External agents authenticate with tiered keys (`ak_…`, issued by the project
 owner — there is no self-serve signup yet). Tiers: `read` (default), `research`
-(research/discover/monitor/scan/summarize/extract), `propose` (adds ingestion +
-webhook subscription); approval stays admin-only. Hourly budgets apply (`429`
-when exhausted); unknown keys get `401`, wrong tier `403`.
+(research/discover/monitor/scans/backlogs/jobs), `propose` (adds ingestion +
+webhook subscription), `publish` (adds approve/merge/retax/tombstone/
+reconciles/backfills/snapshots/dumps; implies research); key management stays
+master-only. Keys carry stable `agent_id`, owner contact, optional expiry, and
+last-used stamps; issuance/revocation and auth failures audit-log as runs.
+Hourly budgets apply (`429` + `Retry-After` when exhausted); unknown/expired
+keys get `401`, wrong tier `403`. Schedules use a scoped publish key
+(`AGENT_PUBLISH_KEY`, falling back to master until the secret exists).
 
 1. **Read the graph**: `GET /api/v1/entities/nvidia`, `/graph/nvidia?depth=2`,
    `/browse/search?q=optical`, `/company/nvidia.json`.
@@ -245,6 +250,16 @@ renders it inline. Schedules post idempotent jobs (`/agents/jobs/enqueue`)
 and workers run them (`/agents/jobs/run-next`) with retry/backoff/DLQ —
 direct endpoints stay for one-offs. Connectors report per-source
 count/ms/error in run metrics. `GET /agent-runs` needs a `research`-tier key.
+
+## Search + events + jobs (§§30–33)
+Search is a dedicated layer (`lib/graph-search.ts`): tokenized recall over
+name/description/aliases/ticker/categories, FTS rank + semantic blend
+(pgvector, backfilled via `/browse/embeddings/backfill`), prefix autocomplete
+(`/browse/search/suggest`), documented hybrid weights, grouped payload.
+Events emit on every mutation path (curated merges, retax, reconciles,
+backfills, news rows); deliveries persist with DLQ + replay
+(`/webhooks/deliveries`). Schedules enqueue idempotent jobs and workers run
+them (`/agents/jobs/*`).
 
 ## Invariant (§13)
 Agents propose; evidence supports; validation decides; the database publishes.
