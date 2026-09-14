@@ -1,5 +1,8 @@
 <script lang="ts">
+  import type { PageData } from "./$types";
   import { API_BASE } from "$lib/api";
+
+  export let data: PageData;
 
   interface Plan {
     plan: string;
@@ -16,28 +19,13 @@
     perks: string[];
   }
 
-  let plans: Plan[] = [];
-  let tokenTiers: TokenTier[] = [];
-  let tokenContract: string | null = null;
+  $: plans = (data.plans ?? []) as Plan[];
+  $: tokenTiers = (data.tokenTiers ?? []) as TokenTier[];
+  $: tokenContract = data.tokenContract as string | null;
   let email = "";
   let tokenAddress = "";
   let busy: string | null = null;
   let message: string | null = null;
-
-  async function load() {
-    try {
-      const r = await fetch(`${API_BASE}/api/v1/billing/plans`);
-      if (r.ok) {
-        const d = await r.json();
-        plans = d.plans ?? [];
-        tokenTiers = d.token_tiers ?? [];
-        tokenContract = d.token_contract ?? null;
-      }
-    } catch {
-      // static fallback below
-    }
-  }
-  load();
 
   async function checkout(plan: string, provider: "stripe" | "paypal") {
     busy = `${provider}:${plan}`;
