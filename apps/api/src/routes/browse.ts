@@ -1210,6 +1210,33 @@ export async function ensureSchemaColumns() {
     UPDATE api_keys SET agent_id = 'agent-' || substr(id::text, 1, 8) WHERE agent_id IS NULL
   `);
   await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS subscriptions (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      key_id TEXT,
+      org_id TEXT,
+      provider TEXT NOT NULL,
+      provider_ref TEXT,
+      plan TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active',
+      current_period_end TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS payments (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      provider TEXT NOT NULL,
+      provider_ref TEXT,
+      amount_usd NUMERIC(12,2),
+      currency TEXT,
+      token_discount_pct INTEGER NOT NULL DEFAULT 0,
+      key_id TEXT,
+      plan TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await db.execute(sql`
     CREATE TABLE IF NOT EXISTS query_logs (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       q TEXT NOT NULL,
