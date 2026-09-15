@@ -64,6 +64,74 @@ export async function tokenTierForAddress(address: string) {
   return { address, balance, tier, discountPct: tier?.discountPct ?? 0 };
 }
 
+// In-memory nonce store for wallet verification (single instance; 10m TTL).
+// Production has one Coolify container, so this is safe without Redis.
+const holderNonces = new Map<string, { address: string; expiresAt: number }>();
+
+function buildHolderMessage(address: string, nonce: string): string {
+  const issuedAt = new Date().toISOString();
+  return `AintOnlyAI Holder Verification\n\nWallet: ${address.toLowerCase()}\nNonce: ${nonce}\nIssued At: ${issuedAt}\nDomain: aintonlyai.world\n\nSign this message to prove you own this wallet and verify your token tier discount. No gas required.`;
+}
+
+function parseIssuedAt(message: string): number | null {
+  const m = message.match(/Issued At:\s*(.+)/);
+  if (!m) return null;
+  const t = Date.parse(m[1].trim());
+  return Number.isNaN(t) ? null : t;
+}
+
+// GET /billing/nonce?address=0x… — issue a fresh message to sign.
+billingRouter.get("/nonce", (c) => {
+  const address = c.req.query("address") ?? "";
+  if (!/^0x[0-9a-fA-F]{40}$/.test(address)) return c.json({ error: "address required (0x… wallet, not contract)" }, 400);
+  const nonce = randomUUID();
+  const message = buildHolderMessage(address, nonce);
+  holderNonces.set(nonce, { address: address.toLowerCase(), expiresAt: Date.now() + 10 * 60 * 1000 });
+  // Prune expired nonces (opportunistic, keeps map bounded).
+  for (const [k, v] of holderNonces) if (v.expiresAt < Date.now()) holderNonces.delete(k);
+  return c.json({ address: address.toLowerCase(), nonce, message, expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString() });
+});
+
+// POST /billing/verify — prove wallet ownership + holder tier (live preview).
+billingRouter.post(
+  "/verify",
+  zValidator(
+    "json",
+    z.object({
+      address: z.string().regex(/^0x[0-9a-fA-F]{40}$/),
+      message: z.string().min(10).max(1000),
+      signature: z.string().regex(/^0x[0-9a-fA-F]+$/),
+    }),
+  ),
+  async (c) => {
+    const { address, message, signature } = c.req.valid("json");
+    // Nonce + Issued At checks (replay + staleness).
+    const nonceMatch = message.match(/Nonce:\s*([0-9a-fA-F-]{36})/);
+    const nonce = nonceMatch?.[1];
+    if (!nonce || !holderNonces.has(nonce)) return c.json({ error: "invalid or expired nonce — request a fresh one via GET /billing/nonce" }, 400);
+    const entry = holderNonces.get(nonce)!;
+    if (entry.address !== address.toLowerCase()) return c.json({ error: "nonce does not match address" }, 400);
+    if (entry.expiresAt < Date.now()) {
+      holderNonces.delete(nonce);
+      return c.json({ error: "nonce expired" }, 400);
+    }
+    const issuedAt = parseIssuedAt(message);
+    if (issuedAt == null || Math.abs(Date.now() - issuedAt) > 10 * 60 * 1000) return c.json({ error: "message expired — sign a fresh nonce" }, 400);
+    if (!message.includes(address.toLowerCase())) return c.json({ error: "message does not contain wallet address" }, 400);
+    // Cryptographic proof: signature must be from the claimed address.
+    try {
+      const { verifyMessage } = await import("viem");
+      const valid = await verifyMessage({ address: address as `0x${string}`, message, signature: signature as `0x${string}` });
+      if (!valid) return c.json({ error: "signature verification failed" }, 400);
+    } catch (e) {
+      return c.json({ error: "signature verification failed", detail: String(e).slice(0, 120) }, 400);
+    }
+    holderNonces.delete(nonce); // one-time use
+    const result = await tokenTierForAddress(address);
+    return c.json({ ...result, verified: true, message });
+  },
+);
+
 // GET /billing/plans — public price list + rails + token perks.
 billingRouter.get("/plans", (c) => {
   return c.json({
@@ -189,6 +257,8 @@ billingRouter.post(
       key_id: z.string().optional(),
       email: z.string().email().optional(),
       token_address: z.string().optional(),
+      token_message: z.string().optional(),
+      token_signature: z.string().optional(),
     }),
   ),
   async (c) => {
@@ -198,6 +268,30 @@ billingRouter.post(
     const cycle = body.cycle ?? "monthly";
     let discount = 0;
     if (body.token_address) {
+      if (!/^0x[0-9a-fA-F]{40}$/.test(body.token_address)) return c.json({ error: "token_address must be a wallet 0x… address" }, 400);
+      // Gated: holder discount requires cryptographic proof of wallet ownership.
+      // Prevents pasting any whale address or the token contract itself.
+      if (!body.token_message || !body.token_signature) {
+        return c.json({ error: "wallet signature required for holder discount — connect wallet and sign to verify" }, 400);
+      }
+      const issuedAt = parseIssuedAt(body.token_message);
+      if (issuedAt == null || Math.abs(Date.now() - issuedAt) > 10 * 60 * 1000) {
+        return c.json({ error: "holder message expired — sign a fresh nonce via GET /billing/nonce" }, 400);
+      }
+      if (!body.token_message.toLowerCase().includes(body.token_address.toLowerCase())) {
+        return c.json({ error: "holder message does not match wallet" }, 400);
+      }
+      try {
+        const { verifyMessage } = await import("viem");
+        const valid = await verifyMessage({
+          address: body.token_address as `0x${string}`,
+          message: body.token_message,
+          signature: body.token_signature as `0x${string}`,
+        });
+        if (!valid) return c.json({ error: "holder signature verification failed" }, 400);
+      } catch (e) {
+        return c.json({ error: "holder signature verification failed", detail: String(e).slice(0, 120) }, 400);
+      }
       discount = (await tokenTierForAddress(body.token_address)).discountPct;
     }
     const base = cycle === "annual" ? annualPrice(plan) : plan.priceUsd;
@@ -375,11 +469,12 @@ billingRouter.post("/webhook/paypal", async (c) => {
 // Verified + settled through the facilitator, recorded as provider "x402".
 // See lib/x402.ts. Plan subscriptions stay on Stripe/PayPal.
 
-// Token-holder tier lookup (discounts + perks).
+// Token-holder tier lookup (discounts + perks) — unverified preview only.
+// Checkout still requires a signed message; this endpoint is for display.
 billingRouter.get("/token-tier", async (c) => {
   const address = c.req.query("address") ?? "";
-  if (!/^0x[0-9a-fA-F]{40}$/.test(address)) return c.json({ error: "address required (0x…)" }, 400);
-  return c.json({ ...(await tokenTierForAddress(address)), tiers: TOKEN_TIERS });
+  if (!/^0x[0-9a-fA-F]{40}$/.test(address)) return c.json({ error: "address required (0x… wallet, not contract)" }, 400);
+  return c.json({ ...(await tokenTierForAddress(address)), tiers: TOKEN_TIERS, verified: false, note: "preview only — sign with your wallet to apply at checkout" });
 });
 
 // Billing status for a key holder (own key) or admin.

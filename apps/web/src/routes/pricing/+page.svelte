@@ -24,13 +24,100 @@
   $: tokenTiers = (data.tokenTiers ?? []) as TokenTier[];
   $: tokenContract = data.tokenContract as string | null;
   let email = "";
-  let tokenAddress = "";
   let cycle: "monthly" | "annual" = "monthly";
   let busy: string | null = null;
   let message: string | null = null;
   let trialEmail = "";
   let trialUseCase = "";
   let trialMsg: string | null = null;
+
+  // Wallet holder verification (Robinhood-only, signed proof).
+  let walletAddress: string | null = null;
+  let walletTier: TokenTier | null = null;
+  let walletDiscountPct = 0;
+  let walletBalance: number | null = null;
+  let walletMessage: string | null = null;
+  let walletSignature: string | null = null;
+  let walletVerified = false;
+  let walletBusy = false;
+  let walletError: string | null = null;
+
+  function shortAddr(a: string): string {
+    return `${a.slice(0, 6)}…${a.slice(-4)}`;
+  }
+
+  function discounted(price: number, pct: number): number {
+    return Math.round(price * (1 - pct / 100) * 100) / 100;
+  }
+
+  function shownPrice(p: Plan): string {
+    const base = cycle === "annual" ? Math.round(p.priceUsd * 10 * 100) / 100 : p.priceUsd;
+    return cycle === "annual" ? `$${base}/yr` : `$${base}/mo`;
+  }
+
+  function shownDiscountedPrice(p: Plan): string | null {
+    if (!walletVerified || walletDiscountPct === 0) return null;
+    const base = cycle === "annual" ? Math.round(p.priceUsd * 10 * 100) / 100 : p.priceUsd;
+    const d = discounted(base, walletDiscountPct);
+    return cycle === "annual" ? `$${d}/yr` : `$${d}/mo`;
+  }
+
+  async function connectWallet() {
+    walletError = null;
+    const eth = (window as unknown as { ethereum?: { request: (a: { method: string; params?: unknown[] }) => Promise<unknown> } }).ethereum;
+    if (!eth) {
+      walletError = "No wallet detected — install MetaMask or another EVM wallet, then try again.";
+      return;
+    }
+    walletBusy = true;
+    try {
+      const accounts = (await eth.request({ method: "eth_requestAccounts" })) as string[];
+      const addr = accounts?.[0];
+      if (!addr || !/^0x[0-9a-fA-F]{40}$/.test(addr)) throw new Error("Wallet did not return a valid address.");
+      // 1. Get nonce message to sign
+      const nonceRes = await fetch(`${API_BASE}/api/v1/billing/nonce?address=${addr}`);
+      const nonceData = await nonceRes.json().catch(() => ({}));
+      if (!nonceRes.ok) throw new Error(nonceData.error ?? "Failed to get verification message");
+      const message: string = nonceData.message;
+      // 2. Sign (personal_sign via viem/wallet)
+      const { createWalletClient, custom } = await import("viem");
+      const client = createWalletClient({ account: addr as `0x${string}`, transport: custom(eth as never) });
+      const signature = await client.signMessage({ message });
+      // 3. Verify + tier lookup
+      const verifyRes = await fetch(`${API_BASE}/api/v1/billing/verify`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ address: addr, message, signature }),
+      });
+      const v = await verifyRes.json().catch(() => ({}));
+      if (!verifyRes.ok) throw new Error(v.error ?? "Verification failed");
+      walletAddress = addr.toLowerCase();
+      walletMessage = message;
+      walletSignature = signature;
+      walletVerified = true;
+      walletDiscountPct = v.discountPct ?? 0;
+      walletBalance = v.balance ?? null;
+      walletTier = v.tier ?? null;
+      walletError = null;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg.includes("User rejected") || msg.includes("user rejected")) walletError = "Signature rejected — connect again to apply your holder discount.";
+      else walletError = msg;
+      walletVerified = false;
+    }
+    walletBusy = false;
+  }
+
+  function disconnectWallet() {
+    walletAddress = null;
+    walletTier = null;
+    walletDiscountPct = 0;
+    walletBalance = null;
+    walletMessage = null;
+    walletSignature = null;
+    walletVerified = false;
+    walletError = null;
+  }
 
   async function requestTrial() {
     busy = "trial";
@@ -52,14 +139,6 @@
     busy = null;
   }
 
-  function shownPrice(p: Plan): string {
-    if (cycle === "annual") {
-      const annual = Math.round(p.priceUsd * 10 * 100) / 100;
-      return `$${annual}/yr`;
-    }
-    return `$${p.priceUsd}/mo`;
-  }
-
   async function checkout(plan: string, provider: "stripe" | "paypal") {
     busy = `${provider}:${plan}`;
     message = null;
@@ -67,7 +146,15 @@
       const r = await fetch(`${API_BASE}/api/v1/billing/checkout`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ plan, provider, cycle, email: email || undefined, token_address: tokenAddress || undefined }),
+        body: JSON.stringify({
+          plan,
+          provider,
+          cycle,
+          email: email || undefined,
+          token_address: walletVerified && walletAddress ? walletAddress : undefined,
+          token_message: walletVerified && walletMessage ? walletMessage : undefined,
+          token_signature: walletVerified && walletSignature ? walletSignature : undefined,
+        }),
       });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error ?? "checkout failed");
@@ -105,22 +192,40 @@
         type="email"
         placeholder="email for receipt + key delivery"
         bind:value={email}
-        style="flex:2; min-width:220px; background:var(--surface-2); border:1px solid var(--border); color:var(--text); padding:10px 14px; border-radius:10px;"
-      />
-      <input
-        type="text"
-        placeholder="token address for holder discount (0x…)"
-        bind:value={tokenAddress}
-        style="flex:2; min-width:220px; background:var(--surface-2); border:1px solid var(--border); color:var(--text); padding:10px 14px; border-radius:10px;"
+        style="flex:1; min-width:220px; background:var(--surface-2); border:1px solid var(--border); color:var(--text); padding:10px 14px; border-radius:10px;"
       />
     </div>
+    {#if walletVerified && walletAddress}
+      <div class="card" style="margin-top:0; border-color:var(--green); background:color-mix(in srgb, var(--green) 8%, var(--surface));">
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <span class="cat-dot" style="--cat:var(--green)"></span>
+          <strong>Holder verified: {shortAddr(walletAddress)}</strong>
+          {#if walletTier}
+            <span class="cat-chip" style="--cat:var(--gold)">{walletTier.label} · {walletDiscountPct}% off</span>
+            <span class="meta">{walletBalance?.toLocaleString()} held</span>
+          {:else}
+            <span class="meta">{walletBalance?.toLocaleString() ?? "0"} held — no tier yet (hold 1M+ for Bronze 10% off)</span>
+          {/if}
+          <span class="meta" style="margin-left:auto;">Prices below reflect your discount. Re-verified at renewal.</span>
+          <button class="btn" style="padding:6px 10px; font-size:12px;" on:click={disconnectWallet}>Disconnect</button>
+        </div>
+      </div>
+    {/if}
+    {#if walletError}<p class="meta" style="margin-top:8px; color:var(--risk);">{walletError}</p>{/if}
 
-    <div class="entity-list">
+    <div class="entity-list" style="margin-top:16px;">
       {#each plans as p}
-        <div class="entity-row" style="display:block;">
+        {@const disc = shownDiscountedPrice(p)}
+        <div class="entity-row" style="display:block; {walletVerified && disc ? 'border-color:var(--green);' : ''}">
           <div style="display:flex; align-items:baseline; gap:10px; flex-wrap:wrap;">
             <strong style="font-size:18px;">{p.name}</strong>
-            <span>{shownPrice(p)}</span>
+            {#if disc}
+              <span style="text-decoration:line-through; opacity:0.6;">{shownPrice(p)}</span>
+              <span style="color:var(--green); font-weight:700;">{disc}</span>
+              <span class="cat-chip" style="--cat:var(--green); font-size:11px;">−{walletDiscountPct}% holder</span>
+            {:else}
+              <span>{shownPrice(p)}</span>
+            {/if}
             <span class="meta">{p.budget.toLocaleString()} req/h · {p.blurb}</span>
           </div>
           <div class="meta" style="margin:6px 0 10px;">{p.features.join(" · ")}</div>
@@ -188,15 +293,31 @@
       {#if trialMsg}<p class="meta" style="margin-top:8px;">{trialMsg}</p>{/if}
     </div>
 
-    {#if tokenTiers.length}      <div class="card" style="margin-top:16px;">
-        <h3>AintOnlyAI token perks</h3>
-        {#if tokenContract}<p class="meta">Contract: <code>{tokenContract}</code></p>{/if}
+    {#if tokenTiers.length}
+      <div class="card" id="holder-perks" style="margin-top:16px;">
+        <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+          <h3 style="margin:0;">AintOnlyAI token perks</h3>
+          <span class="meta" style="margin-left:auto;">Robinhood chain only · re-verified at renewal</span>
+        </div>
+        {#if tokenContract}<p class="meta">Contract: <code>{tokenContract}</code> <span style="opacity:0.7;">· discounts apply at checkout after signing</span></p>{/if}
         {#each tokenTiers as t}
-          <div class="rel">
+          <div class="rel" style="{walletTier?.label === t.label ? 'border-color:var(--green); background:color-mix(in srgb, var(--green) 6%, transparent);' : ''}">
             <span><strong>{t.label}</strong> · hold {t.minHold.toLocaleString()}+</span>
             <span class="meta" style="margin-left:auto;">{t.discountPct}% off · {t.perks.join(" · ")}</span>
+            {#if walletTier?.label === t.label}<span class="cat-chip" style="--cat:var(--green); margin-left:8px;">Your tier</span>{/if}
           </div>
         {/each}
+        {#if !walletVerified}
+          <div style="margin-top:14px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+            <button class="btn approve" style="background:var(--photon-gradient); color:#fff; border:none;" disabled={walletBusy} on:click={connectWallet}>
+              {walletBusy ? "…" : "Connect wallet to verify holder discount"}
+            </button>
+            <span class="meta">Sign a message to prove wallet ownership — no gas. Discount applies automatically at checkout.</span>
+          </div>
+          {#if walletError}<p class="meta" style="margin-top:8px; color:var(--risk);">{walletError}</p>{/if}
+        {:else}
+          <p class="meta" style="margin-top:12px; color:var(--green);">✓ Verified holder discount will apply at checkout ({walletDiscountPct}% off). Annual renewals re-verify holder status before charging.</p>
+        {/if}
       </div>
     {/if}
 
