@@ -30,7 +30,8 @@ export const MODEL_PRICES: Record<string, ModelPrice> = {
 };
 
 export function modelPriceFor(model: string): ModelPrice | null {
-  if (/(^|\/)free$|-free(:|$)/i.test(model)) return { inputPer1M: 0, outputPer1M: 0 };
+  // OpenRouter free-model convention: `:free` suffix (or `-free`).
+  if (/(^|\/)free$|[-:]free(:|$)/i.test(model)) return { inputPer1M: 0, outputPer1M: 0 };
   if (MODEL_PRICES[model]) return MODEL_PRICES[model];
   const short = model.split("/").pop() ?? model;
   if (MODEL_PRICES[short]) return MODEL_PRICES[short];

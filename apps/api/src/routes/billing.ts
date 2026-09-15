@@ -387,6 +387,7 @@ billingRouter.get("/status", agentAuth("read"), async (c) => {
   const ctx = c.get("agentKey" as never) as KeyContext | undefined;
   const keyId = c.req.query("key_id") ?? ctx?.keyId;
   if (!keyId) return c.json({ error: "missing key" }, 400);
+  if (!/^[0-9a-fA-F-]{36}$/.test(keyId)) return c.json({ error: "invalid key_id" }, 400);
   const isAdmin = ctx?.permissions?.includes("admin") ?? false;
   if (!isAdmin && ctx?.keyId !== keyId) return c.json({ error: "forbidden: own key only" }, 403);
   const [key] = await db.select().from(apiKeys).where(eq(apiKeys.id, keyId)).limit(1);
