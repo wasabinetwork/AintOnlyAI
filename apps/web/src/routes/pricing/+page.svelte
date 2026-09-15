@@ -154,12 +154,14 @@
     <div class="card" id="x402" style="margin-top:24px;">
       <h3>Pay per call (x402, no account needed)</h3>
       <p class="meta">
-        Metered calls (<code>POST /agents/ask</code> $0.10, <code>/agents/forecast</code> $0.20)
+        Metered calls (<code>POST /agents/ask</code> $0.10 for reasoning,
+        <code>/agents/forecast</code> $0.20 for documentary scenario outlooks)
         accept USDC on Base via the x402 protocol: call without a key, receive
         <code>402</code> with payment requirements, pay with any x402 wallet,
         retry with the payment header. Roughly 116 paid asks cost the same as
-        one Research month — subscribe when you call daily. Plan subscriptions
-        stay on card/PayPal.
+        one Research month — subscribe when you call daily. Outlooks describe
+        what documented evidence implies; they are not predictions. Plan
+        subscriptions stay on card/PayPal.
       </p>
     </div>
 

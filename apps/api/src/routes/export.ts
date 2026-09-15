@@ -128,6 +128,61 @@ exportRouter.get("/", async (c) => {
   return c.text(lines.join("\n"));
 });
 
+// GET /api/v1/export/table/:table?cursor=&limit= — cursor walk past the
+// 5k abuse-floor cap (§35): public read, one table per call, ordered by id.
+// limit ≤1000; next_cursor null = end. Serializers match the full dump.
+exportRouter.get("/table/:table", async (c) => {
+  const table = c.req.param("table");
+  const cursor = c.req.query("cursor") ?? "";
+  const limit = Math.min(Math.max(Number(c.req.query("limit") ?? 500) || 500, 1), 1000);
+  const pub = sql`${entities.visibility} = 'public' AND ${entities.status} <> 'deleted'`;
+  let rows: any[];
+  let serialize: (r: any) => unknown;
+  if (table === "entities") {
+    rows = await db
+      .select()
+      .from(entities)
+      .where(cursor ? sql`${entities.visibility} = 'public' AND ${entities.status} <> 'deleted' AND ${entities.id} > ${cursor}` : pub)
+      .orderBy(entities.id)
+      .limit(limit + 1);
+    serialize = serializeEntity;
+  } else if (table === "relationships") {
+    rows = await db
+      .select()
+      .from(relationships)
+      .where(cursor ? sql`id > ${cursor}` : undefined)
+      .orderBy(relationships.id)
+      .limit(limit + 1);
+    serialize = serializeRelationship;
+  } else if (table === "claims") {
+    rows = await db
+      .select()
+      .from(claims)
+      .where(cursor ? sql`id > ${cursor}` : undefined)
+      .orderBy(claims.id)
+      .limit(limit + 1);
+    serialize = serializeClaim;
+  } else if (table === "sources") {
+    rows = await db
+      .select()
+      .from(sources)
+      .where(cursor ? sql`id > ${cursor}` : undefined)
+      .orderBy(sources.id)
+      .limit(limit + 1);
+    serialize = serializeSource;
+  } else {
+    return c.json({ error: "table must be entities|relationships|claims|sources" }, 400);
+  }
+  const page = rows.slice(0, limit);
+  const nextCursor = rows.length > limit ? String((page[page.length - 1] as any)?.id ?? "") : null;
+  return c.json({
+    table,
+    count: page.length,
+    results: page.map(serialize),
+    next_cursor: nextCursor,
+  });
+});
+
 // GET /api/v1/export/dumps — public index of nightly dataset dumps.
 // Tiered (§43): ops backups (proposals/runs/history) are listed only for
 // keyed callers; anonymous sees the open graph dumps.

@@ -465,10 +465,11 @@ browseRouter.get("/screener", async (c) => {
   return c.json({ count: list.length, sort, results: list });
 });
 
-// GET /api/v1/browse/forecast (§Phase-4 predictions, part 1: extrapolation)
+// GET /api/v1/browse/forecast (§Phase-4 scenarios, part 1: extrapolation)
 // Linear least-squares trend over metric snapshots with a confidence band
-// (±1 residual stddev). Descriptive, honest about uncertainty — not a model
-// of the world. metric=entities|relationships|claims, months 1..24.
+// (±1 residual stddev). Descriptive of what is documented, honest about
+// uncertainty — not a prediction. metric=entities|relationships|claims,
+// months 1..24.
 browseRouter.get("/forecast", async (c) => {
   const metric = c.req.query("metric") ?? "entities";
   if (!["entities", "relationships", "claims"].includes(metric)) {
@@ -508,7 +509,8 @@ browseRouter.get("/forecast", async (c) => {
   return c.json({
     metric,
     months,
-    method: "least-squares extrapolation ±1σ (descriptive, not causal)",
+    method: "least-squares extrapolation ±1σ (descriptive of documented data, not a prediction)",
+    disclaimer: "Trend extrapolation of what is documented — not a prediction of what will happen.",
     slope_per_day: Math.round(slope * 1000) / 1000,
     points_used: n,
     forecast,

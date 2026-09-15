@@ -18,7 +18,7 @@ jobs:
           KEY="${{ secrets.AGENT_PUBLISH_KEY }}"
           KEY="${KEY:-${{ secrets.ADMIN_API_KEY }}}"
           DAY=$(date +%F)
-          for SPEC in "monitor:{\"limit\":10}" "summarize_backlog:{\"limit\":5}" "enrich_backlog:{\"limit\":5}" "adjacency_reconcile:{\"limit\":100}" "criticality_reconcile:{\"limit\":100}" "monitored_recheck:{\"limit\":10}"; do
+          for SPEC in "monitor:{\"limit\":20}" "summarize_backlog:{\"limit\":5}" "enrich_backlog:{\"limit\":5}" "lowconf_scan:{\"limit\":10}" "conflicts_recheck:{\"limit\":5}" "adjacency_reconcile:{\"limit\":100}" "criticality_reconcile:{\"limit\":100}" "monitored_recheck:{\"limit\":10}"; do
             TYPE="${SPEC%%:*}"
             PAYLOAD="${SPEC#*:}"
             curl -f --max-time 60 -X POST "https://api.aintonlyai.world/api/v1/agents/jobs/enqueue" \
@@ -26,7 +26,7 @@ jobs:
               -H "content-type: application/json" \
               -d "{\"type\":\"$TYPE\",\"payload\":$PAYLOAD,\"idempotency\":\"nightly-$DAY-$TYPE\"}"
           done
-      - name: Run queued jobs (monitor x10)
+      - name: Run queued jobs (monitor x20)
         run: |
           KEY="${{ secrets.AGENT_PUBLISH_KEY }}"
           KEY="${KEY:-${{ secrets.ADMIN_API_KEY }}}"
@@ -34,6 +34,18 @@ jobs:
             -H "x-api-key: ${KEY}" \
             -H "content-type: application/json" \
             -d '{"types":["monitor"]}'
+      - name: Run queued jobs (low-confidence + conflict rechecks)
+        run: |
+          KEY="${{ secrets.AGENT_PUBLISH_KEY }}"
+          KEY="${KEY:-${{ secrets.ADMIN_API_KEY }}}"
+          curl -f --max-time 1800 -X POST "https://api.aintonlyai.world/api/v1/agents/jobs/run-next" \
+            -H "x-api-key: ${KEY}" \
+            -H "content-type: application/json" \
+            -d '{"types":["lowconf_scan"]}'
+          curl -f --max-time 1800 -X POST "https://api.aintonlyai.world/api/v1/agents/jobs/run-next" \
+            -H "x-api-key: ${KEY}" \
+            -H "content-type: application/json" \
+            -d '{"types":["conflicts_recheck"]}'
       - name: Run queued jobs (summaries + enrichment backlogs)
         run: |
           KEY="${{ secrets.AGENT_PUBLISH_KEY }}"

@@ -131,11 +131,11 @@ export async function forecastQuestion(
         {
           role: "system",
           content:
-            "You write scenario forecasts for AI infrastructure. Ground every claim in the provided data, state uncertainty explicitly, never invent numbers. Output valid JSON only.",
+            "You write documentary scenario outlooks for AI infrastructure: describe what the provided evidence implies must exist or must be true, never predict what will happen. Ground every claim in the data, state uncertainty explicitly, never invent numbers. Output valid JSON only.",
         },
         {
           role: "user",
-          content: `Question: "${question}"\n\nGraph trend snapshots (entities/relationships/claims, North-Star v2):\n${trend || "(no snapshots yet)"}\n\nReturn JSON: {"forecast": "<2-4 sentences>", "basis": ["<each grounded in the data above>"], "uncertainty": "<what could invalidate this>"}`,
+          content: `Question: "${question}"\n\nGraph trend snapshots (entities/relationships/claims, North-Star v2):\n${trend || "(no snapshots yet)"}\n\nReturn JSON: {"forecast": "<2-4 sentences on what the evidence implies>", "basis": ["<each grounded in the data above>"], "uncertainty": "<what documented evidence is missing or could change this>"}`,
         },
       ],
     });

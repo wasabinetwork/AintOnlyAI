@@ -703,6 +703,147 @@ const DATA: SeedEntity[] = [
     type: "university",
     name: "MIT", country: "United States", website: "https://www.mit.edu", description: "Research university producing foundational AI and computing systems research.", categories: ["research"], subcategories: ["universities"], confidence: 0.92, aiAdjacencyScore: 66,
   },
+  // ---- Capital + systems depth (§vision: document what must exist) ----
+  {
+    slug: "andreessen-horowitz",
+    type: "fund",
+    name: "Andreessen Horowitz", country: "United States", website: "https://a16z.com", description: "Venture capital firm backing AI labs, neoclouds, and developer infrastructure.", categories: ["capital"], subcategories: ["venture_capital"], confidence: 0.9, aiAdjacencyScore: 70,
+    rel: [
+      { predicate: "INVESTS_IN", target: "mistral-ai", confidence: 0.8 },
+    ],
+    claims: [
+      { statement: "Andreessen Horowitz invests across the AI stack, from foundation labs to infrastructure.", predicate: "INVESTS_IN", sourceTitle: "a16z AI portfolio", sourceUrl: "https://a16z.com/ai/", sourceType: "company_website", confidence: 0.85 },
+    ],
+  },
+  {
+    slug: "sequoia-capital",
+    type: "fund",
+    name: "Sequoia Capital", country: "United States", website: "https://www.sequoiacap.com", description: "Venture firm invested in leading AI labs and enterprise AI companies.", categories: ["capital"], subcategories: ["venture_capital"], confidence: 0.9, aiAdjacencyScore: 68,
+    claims: [
+      { statement: "Sequoia Capital backs foundation-model labs and AI infrastructure companies.", predicate: "INVESTS_IN", sourceTitle: "Sequoia AI portfolio", sourceUrl: "https://www.sequoiacap.com/", sourceType: "company_website", confidence: 0.85 },
+    ],
+  },
+  {
+    slug: "blackstone",
+    type: "fund",
+    name: "Blackstone", country: "United States", website: "https://www.blackstone.com", ticker: "BX", description: "Alternative asset manager financing AI data centers through debt and equity at scale.", categories: ["capital"], subcategories: ["infrastructure_financing"], confidence: 0.9, aiAdjacencyScore: 70,
+    rel: [
+      { predicate: "INVESTS_IN", target: "coreweave", confidence: 0.85 },
+    ],
+    claims: [
+      { statement: "Blackstone participates in multi-billion-dollar debt financing for AI neocloud capacity.", predicate: "INVESTS_IN", object: "coreweave", sourceTitle: "Blackstone infrastructure credit", sourceUrl: "https://www.blackstone.com/credit/", sourceType: "company_website", confidence: 0.82 },
+    ],
+  },
+  {
+    slug: "brookfield",
+    type: "fund",
+    name: "Brookfield", country: "Canada", website: "https://www.brookfield.com", ticker: "BN", description: "Infrastructure investor deploying capital into data centers and clean power for AI.", categories: ["capital"], subcategories: ["infrastructure_financing"], confidence: 0.88, aiAdjacencyScore: 66,
+  },
+  {
+    slug: "mistral-ai",
+    type: "company",
+    name: "Mistral AI", country: "France", website: "https://mistral.ai", description: "European AI lab building open-weight foundation models and inference infrastructure.", categories: ["ai_infrastructure_software", "research"], confidence: 0.9, aiAdjacencyScore: 72,
+    rel: [
+      { predicate: "COMPETES_WITH", target: "openai", confidence: 0.85 },
+      { predicate: "FUNDED_BY", target: "andreessen-horowitz", confidence: 0.8 },
+    ],
+  },
+  {
+    slug: "xai",
+    type: "company",
+    name: "xAI", country: "United States", website: "https://x.ai", description: "AI lab building foundation models and the Colossus-scale training clusters behind them.", categories: ["ai_infrastructure_software", "compute"], confidence: 0.9, aiAdjacencyScore: 76,
+    rel: [
+      { predicate: "COMPETES_WITH", target: "openai", confidence: 0.9 },
+      { predicate: "COMPETES_WITH", target: "anthropic", confidence: 0.9 },
+      { predicate: "USES", target: "nvidia", confidence: 0.9 },
+    ],
+  },
+  {
+    slug: "deepseek",
+    type: "company",
+    name: "DeepSeek", country: "China", website: "https://www.deepseek.com", description: "AI lab demonstrating frontier-class efficiency in open-weight reasoning models.", categories: ["ai_infrastructure_software", "research"], confidence: 0.88, aiAdjacencyScore: 74,
+    rel: [
+      { predicate: "COMPETES_WITH", target: "openai", confidence: 0.85 },
+    ],
+  },
+  {
+    slug: "sam-altman",
+    type: "person",
+    name: "Sam Altman", country: "United States", description: "Co-founder and CEO of OpenAI; driver of the Stargate infrastructure program.", categories: ["ai_infrastructure_software"], confidence: 0.95, aiAdjacencyScore: 74,
+    rel: [
+      { predicate: "OPERATES", target: "openai", confidence: 0.97 },
+    ],
+  },
+  {
+    slug: "lisa-su",
+    type: "person",
+    name: "Lisa Su", country: "United States", description: "Chair and CEO of AMD, leading its data-center AI accelerator strategy.", categories: ["semiconductors"], confidence: 0.95, aiAdjacencyScore: 72,
+    rel: [
+      { predicate: "OPERATES", target: "amd", confidence: 0.97 },
+    ],
+  },
+  {
+    slug: "stargate",
+    type: "project",
+    name: "Stargate", country: "United States", website: "https://openai.com", description: "Multi-hundred-billion-dollar program to build AI data-center capacity in the United States.", categories: ["data_centers", "capital"], confidence: 0.9, aiAdjacencyScore: 80,
+    rel: [
+      { predicate: "PARTNERS_WITH", target: "openai", confidence: 0.9 },
+      { predicate: "PARTNERS_WITH", target: "microsoft", confidence: 0.85 },
+    ],
+    claims: [
+      { statement: "Stargate commits hundreds of billions of dollars to US AI infrastructure buildout.", predicate: "PARTNERS_WITH", object: "openai", sourceTitle: "OpenAI Stargate announcement", sourceUrl: "https://openai.com/index/announcing-the-stargate-project/", sourceType: "company_website", confidence: 0.88 },
+    ],
+  },
+  {
+    slug: "cxl",
+    type: "standard",
+    name: "CXL", website: "https://www.computeexpresslink.org", description: "Open interconnect standard for coherent memory expansion in AI servers.", categories: ["semiconductors", "policy_institutions"], subcategories: ["standards_organizations"], confidence: 0.88, aiAdjacencyScore: 64,
+    rel: [
+      { predicate: "PARTNERS_WITH", target: "intel", confidence: 0.8 },
+    ],
+  },
+  {
+    slug: "eu-ai-act",
+    type: "standard",
+    name: "EU AI Act", website: "https://digital-strategy.ec.europa.eu", description: "European Union regulation imposing compute-threshold and transparency obligations on AI systems.", categories: ["policy_institutions"], confidence: 0.9, aiAdjacencyScore: 58,
+  },
+  {
+    slug: "doe-lpo",
+    type: "government_program",
+    name: "DOE Loan Programs Office", country: "United States", website: "https://www.energy.gov/lpo", description: "US Department of Energy office financing large-scale energy and data-infrastructure projects.", categories: ["policy_institutions", "energy"], subcategories: ["public_research_programs"], confidence: 0.88, aiAdjacencyScore: 60,
+  },
+  {
+    slug: "oklo",
+    type: "company",
+    name: "Oklo", country: "United States", website: "https://oklo.com", ticker: "OKLO", description: "Advanced fission microreactor company targeting power for AI data centers.", categories: ["energy", "emerging_technologies"], confidence: 0.86, aiAdjacencyScore: 62,
+    claims: [
+      { statement: "Oklo develops microreactors aimed at dedicated AI data-center power.", predicate: "ENABLES", sourceTitle: "Oklo data center power", sourceUrl: "https://oklo.com/", sourceType: "company_website", confidence: 0.82 },
+    ],
+  },
+  {
+    slug: "the-pile",
+    type: "dataset",
+    name: "The Pile", website: "https://pile.eleuther.ai", description: "Open large-scale pretraining dataset behind a generation of open language models.", categories: ["data", "research"], confidence: 0.9, aiAdjacencyScore: 64,
+  },
+  {
+    slug: "attention-is-all-you-need",
+    type: "paper",
+    name: "Attention Is All You Need", website: "https://arxiv.org/abs/1706.03762", description: "Foundational paper introducing the Transformer architecture underlying modern AI.", categories: ["research"], confidence: 0.97, aiAdjacencyScore: 70,
+  },
+  {
+    slug: "berkeley-ai-research",
+    type: "research_lab",
+    name: "Berkeley AI Research", country: "United States", website: "https://bair.berkeley.edu", description: "UC Berkeley lab producing foundational work in systems, robotics, and language models.", categories: ["research"], subcategories: ["universities"], confidence: 0.9, aiAdjacencyScore: 62,
+  },
+  {
+    slug: "nscale",
+    type: "company",
+    name: "Nscale", country: "United Kingdom", website: "https://www.nscale.com", description: "European AI neocloud deploying GPU capacity for sovereign and enterprise workloads.", categories: ["cloud", "compute"], confidence: 0.84, aiAdjacencyScore: 66,
+    rel: [
+      { predicate: "COMPETES_WITH", target: "coreweave", confidence: 0.85 },
+      { predicate: "USES", target: "nvidia", confidence: 0.85 },
+    ],
+  },
 ];
 
 async function main() {

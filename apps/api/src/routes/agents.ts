@@ -306,12 +306,13 @@ agentsRouter.post(
   },
 );
 
-// LLM forecast (§Phase-4 predictions): scenario synthesis with explicit
-// uncertainty. Returned, not stored — save via analyses to re-run.
+// Scenario outlook (§Phase-4 scenarios): what the documented graph evidence
+// implies, with explicit uncertainty. Documentary, not a prediction.
+// Returned, not stored — save via analyses to re-run.
 // Priced per call ($0.20): budgeted API key OR x402 micropayment (402).
 agentsRouter.post(
   "/forecast",
-  x402Gate("$0.20", "AintOnlyAI scenario forecast with explicit uncertainty", "/api/v1/agents/forecast"),
+  x402Gate("$0.20", "AintOnlyAI scenario outlook grounded in graph evidence (documentary, not a prediction)", "/api/v1/agents/forecast"),
   agentAuth("research", { cost: 10 }),
   zValidator("json", z.object({ question: z.string().min(4).max(500) })),
   async (c) => {
@@ -319,7 +320,14 @@ agentsRouter.post(
       const { question } = c.req.valid("json");
       const { forecastQuestion } = await import("../lib/ask");
       const model = c.get("x402Paid" as never) ? process.env.X402_MODEL || undefined : undefined;
-      return c.json({ ...(await forecastQuestion(question, model ? { model } : undefined)), status: "forecasted" }, 200);
+      return c.json(
+        {
+          ...(await forecastQuestion(question, model ? { model } : undefined)),
+          status: "forecasted",
+          disclaimer: "Documentary outlook grounded in graph evidence — not a prediction.",
+        },
+        200,
+      );
     } catch (err) {
       return c.json({ error: "forecast_failed", detail: String(err) }, 500);
     }

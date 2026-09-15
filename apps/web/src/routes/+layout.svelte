@@ -33,6 +33,7 @@
       <a href="/directory">Directory</a>
       <a href="/screener">Screener</a>
       <a href="/metrics">Metrics</a>
+      <a href="/pricing">Pricing</a>
       <!-- /admin is intentionally unlisted: gated by Cloudflare Access -->
       <a href={`${API_BASE}/api/v1`} target="_blank" rel="noreferrer">API</a>
     </nav>
@@ -54,15 +55,13 @@
     </div>
     <div>
       <div class="footer-heading">Explore</div>
-      <a href="/search">Explore</a>
       <a href="/directory">Directory</a>
+      <a href="/search">Search</a>
       <a href="/ask">Ask</a>
       <a href="/ecosystem">Ecosystem chain</a>
       <a href="/screener">Screener</a>
       <a href="/compare">Compare</a>
       <a href="/metrics">Metrics</a>
-      <a href="/pricing">Pricing</a>
-      <a href="/status">Status</a>
     </div>
     <div>
       <div class="footer-heading">Build</div>
@@ -71,21 +70,13 @@
       <a href={`${API_BASE}/api/v1/export?format=jsonl`} target="_blank" rel="noreferrer">Dataset export</a>
       <a href={`${API_BASE}/api/v1/browse/events?format=rss`} target="_blank" rel="noreferrer">Event feed</a>
       <a href="/llms.txt" target="_blank" rel="noreferrer">llms.txt (agents)</a>
+      <a href="/pricing">Pricing</a>
     </div>
     <div>
       <div class="footer-heading">Connect</div>
       <a href="https://t.me/aintonlyai" target="_blank" rel="noreferrer">Telegram</a>
       <a href="https://x.com/AintOnlyAI" target="_blank" rel="noreferrer">X (Twitter)</a>
       <a href="https://www.instagram.com/aintonlyai" target="_blank" rel="noreferrer">Instagram</a>
-    </div>
-    <div>
-      <div class="footer-heading">Project</div>
-      <a href="https://git.gama.works/wasabi/AintOnlyAI" target="_blank" rel="noreferrer">Repository</a>
-      <a
-        href="https://git.gama.works/wasabi/AintOnlyAI/src/branch/main/CONTRIBUTING.md"
-        target="_blank"
-        rel="noreferrer">Contributing</a
-      >
     </div>
     <div>
       <div class="footer-heading">Token</div>

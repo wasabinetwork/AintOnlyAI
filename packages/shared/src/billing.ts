@@ -58,7 +58,7 @@ export const TIER_PLANS: PlanDef[] = [
     blurb: "High-volume machine access for autonomous agents.",
     features: [
       "100k req/h",
-      "NL reasoning + forecasts",
+      "NL reasoning + scenario outlooks",
       "Watchlists + alerts",
       "Webhooks + intelligence feeds",
       "Priority support",

@@ -75,8 +75,8 @@ Two credential kinds exist:
 | — | Crypto runs on **x402** (no accounts): metered calls (`/agents/ask` $0.10, `/agents/forecast` $0.20) return `402` with payment requirements (USDC on Base); pay with any x402 wallet and retry with the payment header. |
 | GET | `/billing/token-tier` | `?address=` → balance, tier, discount. |
 | GET | `/billing/status` | Own key or admin. Plan, subscriptions, 30d usage. |
-| GET | `/browse/forecast` | `?metric=&months=` least-squares extrapolation ±1σ. |
-| POST | `/agents/forecast` | LLM scenario forecast with uncertainty (research tier). |
+| GET | `/browse/forecast` | `?metric=&months=` least-squares trend extrapolation ±1σ (documentary, not a prediction). |
+| POST | `/agents/forecast` | LLM scenario outlook grounded in graph evidence, disclaimer included (research tier). |
 
 ## Entities (public reads)
 | Method | Path | Notes |
@@ -174,6 +174,7 @@ Two credential kinds exist:
 |--------|------|-------|
 | POST | `/webhooks/subscribe` | `{url, event_types[], secret?}` → `201 {id}`. `event_types` must be non-empty and valid (see catalogue); empty/unknown → `400` with the valid list. |
 | POST | `/webhooks/mine` | `{secret}` → your subscriptions (self-serve audit, no admin needed). |
+| DELETE | `/webhooks/:id` | Unsubscribe self-serve (`{secret}` proves ownership) or admin master key. |
 | GET | `/webhooks` | **Admin.** All subscriptions (secrets masked). |
 | GET | `/webhooks/events` | Public catalogue of the 25 event types with descriptions. |
 | GET | `/webhooks/deliveries` | **Admin.** Delivery log (`?status=`; failed rows are the DLQ). |
@@ -188,6 +189,7 @@ with your secret (`X-Webhook-Signature`, sha256).
 | Method | Path | Notes |
 |--------|------|-------|
 | GET | `/export?format=jsonl` | Full dump (`jsonl` default, also `csv`/`json`). Nightly snapshot in R2 (`dumps/aintonlyai-YYYY-MM-DD.jsonl`). |
+| GET | `/export/table/:table` | Cursor walk past the 5k cap (`entities\|relationships\|claims\|sources`, `?cursor=&limit≤1000` → `next_cursor`). |
 | GET | `/export/dumps` | Public index of open graph dumps; `ops-*.jsonl` backups listed only for keyed callers (URLs remain bucket-public — secrets never ship in dumps). |
 | POST | `/export/dump` | **Admin.** Upload graph + ops backups to R2 now (`graph.jsonl` + `ops.jsonl`; restore = replay graph, then ops). |
 | GET | `/graph/query` | Multi-root BFS: `roots[]`, `dir`, `depth_min/max` (≤6), `predicates[]`, `category/type/has_ticker` filters, hop distance + path per node, `rank=benefit` with bundled evidence. |

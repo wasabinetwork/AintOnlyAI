@@ -83,6 +83,28 @@ webhooksRouter.get("/", protect(), async (c) => {
   });
 });
 
+// DELETE /webhooks/:id — self-serve unsubscribe: the caller proves ownership
+// with the subscription's signing secret (same pattern as /mine); the admin
+// master key may delete without it.
+webhooksRouter.delete(
+  "/:id",
+  agentAuth("propose"),
+  zValidator("json", z.object({ secret: z.string().optional().default("") })),
+  async (c) => {
+    const id = c.req.param("id");
+    if (!id) return c.json({ error: "missing id" }, 400);
+    const ctx = c.get("agentKey" as never) as { keyId: string; permissions: string[] } | undefined;
+    const isAdmin = ctx?.permissions?.includes("admin") ?? false;
+    const [row] = await db.select().from(webhookSubscriptions).where(eq(webhookSubscriptions.id, id)).limit(1);
+    if (!row) return c.json({ error: "not found" }, 404);
+    const { secret } = c.req.valid("json");
+    if (!isAdmin && !(row.secret !== "" && secret !== "" && safeEqual(row.secret, secret))) {
+      return c.json({ error: "forbidden: subscription secret required" }, 403);
+    }
+    await db.delete(webhookSubscriptions).where(eq(webhookSubscriptions.id, id));
+    return c.json({ id, deleted: true });
+  },
+);
 // POST /webhooks/mine — self-serve lookup for key holders: returns only the
 // subscriptions carrying your exact signing secret (sent in the body, never
 // logged), so agents can audit their own hooks without admin access.
