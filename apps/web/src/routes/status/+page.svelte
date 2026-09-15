@@ -11,7 +11,7 @@
     <div class="card">
       <div class="rel">
         <span><strong>API</strong></span>
-        <span class="pred" style={ok ? "color:var(--green);" : "color:#e74c3c;"}>{ok ? "operational" : "down"}</span>
+        <span class="pred" style={ok ? "color:var(--green);" : "color:var(--risk);"}>{ok ? "operational" : "down"}</span>
       </div>
       <div class="rel">
         <span>Search provider</span>

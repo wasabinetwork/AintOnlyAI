@@ -150,7 +150,10 @@
     color: var(--text);
   }
   .footer-brand span {
-    color: var(--accent);
+    background: var(--photon-gradient);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
   }
   .footer-heading {
     font-weight: 600;

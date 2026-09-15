@@ -81,6 +81,7 @@ pnpm verify        # lint + typecheck + build (identical to CI)
 - [Agents & admin console](docs/AGENTS.md)
 - [Chain trace](docs/CHAIN.md)
 - [Unit economics](docs/COSTS.md)
+- [Brand system](docs/BRAND.md)
 
 ## Development & CI
 

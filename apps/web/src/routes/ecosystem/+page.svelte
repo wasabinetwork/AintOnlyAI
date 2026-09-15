@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { PageData } from "./$types";
   import { entityUrl } from "$lib/api";
+  import { categoryColor } from "@aintonlyai/shared";
 
   export let data: PageData;
 </script>
@@ -17,7 +18,7 @@
 <section class="section">
   <div class="container">
     <div class="breadcrumb"><a href="/">Directory</a> / Ecosystem</div>
-    <h1>How does an AI data center get built?</h1>
+    <h1 class="brand-gradient-text" style="display:inline-block;">How does an AI data center get built?</h1>
     <p class="sub">
       Follow the chain top to bottom. Every step links into the live directory —
       click any node to explore its entities, relationships, and evidence.
@@ -29,6 +30,7 @@
           <div class="card" style="margin-bottom:0;">
             <div style="display:flex; gap:12px; align-items:baseline; flex-wrap:wrap;">
               <span class="meta">{String(i + 1).padStart(2, "0")}</span>
+              <span class="cat-dot" style="--cat:{categoryColor(s.cats[0])}; align-self:center;"></span>
               <h3 style="margin:0;">{s.label}</h3>
               <span class="meta" style="margin-left:auto;">{s.count} entities</span>
             </div>

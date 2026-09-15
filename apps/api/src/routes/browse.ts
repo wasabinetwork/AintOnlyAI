@@ -76,7 +76,15 @@ browseRouter.get("/categories", async (c) => {
     GROUP BY value ORDER BY count DESC
   `);
   const results = (rows as any).rows ?? rows;
-  return c.json({ count: results.length, results });
+  const { categoryColor, TAXONOMY } = await import("@aintonlyai/shared");
+  return c.json({
+    count: results.length,
+    results: results.map((r: any) => ({
+      ...r,
+      color: categoryColor(r.category),
+      label: (TAXONOMY as any)[r.category]?.label ?? r.category,
+    })),
+  });
 });
 
 // GET /api/v1/relationships?subject=&object=&predicate=&verified=

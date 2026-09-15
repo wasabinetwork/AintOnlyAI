@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { PageData } from "./$types";
   import { API_BASE, entityUrl } from "$lib/api";
-  import { PREDICATES } from "@aintonlyai/shared";
+  import { PREDICATES, categoryColor } from "@aintonlyai/shared";
 
   export let data: PageData;
   $: entity = data.entity;
@@ -202,7 +202,7 @@
     <p class="desc">{entity.description}</p>
     <div style="margin-top:14px;">
       {#each entity.categories as c}
-        <a class="pill" href={`/search?category=${encodeURIComponent(c)}`}>{c.replace(/_/g, " ")}</a>
+        <a class="cat-chip" style="--cat:{categoryColor(c)}" href={`/search?category=${encodeURIComponent(c)}`}>{c.replace(/_/g, " ")}</a>
       {/each}
       {#if entity.website}
         <a class="pill" href={entity.website} target="_blank" rel="noreferrer">website ↗</a>
@@ -220,7 +220,7 @@
         .join(" · ")}
       {#if entity.updated_at}<br />Updated {fmtDate(entity.updated_at)}{#if entity.last_researched_at} · researched {fmtDate(entity.last_researched_at)}{/if}{#if entity.last_verified_at} · verified {fmtDate(entity.last_verified_at)}{/if}{#if entity.next_research_at} · next review {fmtDate(entity.next_research_at)}{/if}{#if entity.created_at} · listed {fmtDate(entity.created_at)}{/if}
       {/if}
-      {#if entity.overdue}<br /><span style="color:#e0a800;">⚠ research overdue — re-review queued</span>{/if}
+      {#if entity.overdue}<br /><span style="color:var(--gold);">⚠ research overdue — re-review queued</span>{/if}
     </p>
   </div>
 </section>
@@ -528,7 +528,7 @@
   {/if}
 
   {#if entity.criticality_score !== null && entity.criticality_score !== undefined}
-    <div class="card" style="border-color:#e0a800;">
+    <div class="card" style="border-color:var(--gold);">
       <h3>If {entity.name} disappeared</h3>
       <p class="meta">
         Criticality {entity.criticality_score}/100 (calculated v1 — downstream reach,

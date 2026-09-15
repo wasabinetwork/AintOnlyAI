@@ -4,7 +4,7 @@ import type { Entity } from "@aintonlyai/shared";
 
 export const load: PageLoad = async ({ fetch }) => {
   const [cats, all, gaps] = await Promise.all([
-    apiGet<{ results: { category: string; count: number }[] }>(
+    apiGet<{ results: { category: string; count: number; color?: string; label?: string }[] }>(
       "/api/v1/browse/categories",
       fetch,
     ),

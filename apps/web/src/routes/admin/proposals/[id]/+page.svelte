@@ -171,7 +171,7 @@
     <div class="breadcrumb"><a href="/admin">Admin</a> / proposal</div>
 
     {#if data.apiError || !p}
-      <div class="card" style="border-color:#e74c3c;">
+      <div class="card" style="border-color:var(--risk);">
         <strong>Could not load proposal:</strong> {data.apiError ?? "not found"}
         <div class="meta">base: {data.apiBase}</div>
       </div>
@@ -189,8 +189,8 @@
           style={v.verdict === "verified"
             ? "border-color:var(--green);"
             : v.verdict === "rejected"
-              ? "border-color:#e74c3c;"
-              : "border-color:#e0a800;"}
+              ? "border-color:var(--risk);"
+              : "border-color:var(--gold);"}
         >
           <h3>Verification: {v.verdict} (tier {v.tier ?? "?"})</h3>
           <p class="meta">Advisory only — publishing still requires your approval.</p>
@@ -201,7 +201,7 @@
             </div>
           {/each}
           {#if (v.contradicts ?? []).length > 0}
-            <div class="rel" style="border-color:#e74c3c;">
+            <div class="rel" style="border-color:var(--risk);">
               <span>⚠ {(v.contradicts ?? []).length} contradiction(s) — Tier-A auto-publish blocked</span>
             </div>
             {#each v.contradicts ?? [] as x}
@@ -209,7 +209,7 @@
             {/each}
           {/if}
           {#if dupePairs.length > 0}
-            <div class="rel" style="border-color:#e0a800;">
+            <div class="rel" style="border-color:var(--gold);">
               <span>⚠ {dupePairs.length} possible duplicate(s) — merge first, or approve below if distinct</span>
             </div>
             {#each dupePairs as [a, b]}
@@ -253,7 +253,7 @@
           {/if}
         </div>
       {:else if revertible}
-        <div class="card" style="border-color:#e0a800;">
+        <div class="card" style="border-color:var(--gold);">
           <strong>Auto-published {p.payload.auto_publish.at?.slice(0, 16).replace("T", " ") ?? ""}</strong>
           <div class="meta">{p.payload.auto_publish.reason ?? ""}</div>
           <form method="POST" action="?/revert" style="margin-top:10px;">
@@ -263,7 +263,7 @@
         </div>
       {:else}
         {#if form?.error}
-          <div class="card" style="border-color:#e74c3c;">
+          <div class="card" style="border-color:var(--risk);">
             <strong>Action failed:</strong> {form.error}
           </div>
         {/if}
@@ -290,7 +290,7 @@
       {/if}
 
       {#if emptyStubs.length > 0}
-        <div class="card" style="border-color:#e74c3c;">
+        <div class="card" style="border-color:var(--risk);">
           <h3>⛔ Will auto-create {emptyStubs.length} empty stub{emptyStubs.length === 1 ? "" : "s"} with current selection</h3>
           <p class="meta">
             Referenced by kept relationships/claims but listed nowhere (or listed with an
@@ -311,7 +311,7 @@
         </div>
       {/if}
       {#if thinRows.length > 0}
-        <div class="card" style="border-color:#e0a800;">
+        <div class="card" style="border-color:var(--gold);">
           <h3>⚠ {thinRows.length} thin {thinRows.length === 1 ? "row" : "rows"} (no description/categories)</h3>
           <p class="meta">
             Valid type, but no content — these land as low-quality rows, not empty stubs.
@@ -352,7 +352,7 @@
               {#if e.description}
                 <div class="meta">{e.description.slice(0, 220)}</div>
               {:else}
-                <div class="meta" style="color:#e0a800;">no description</div>
+                <div class="meta" style="color:var(--gold);">no description</div>
               {/if}
               <div class="meta">
                 {(e.categories ?? []).join(", ") || "no categories"} ·
@@ -484,8 +484,8 @@
     color: var(--green);
   }
   .reject {
-    border-color: #e74c3c;
-    color: #e74c3c;
+    border-color: var(--risk);
+    color: var(--risk);
   }
   .verified {
     color: var(--green);

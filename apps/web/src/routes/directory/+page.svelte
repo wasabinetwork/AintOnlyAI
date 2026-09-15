@@ -12,8 +12,8 @@
 
     <div class="grid cat-grid">
       {#each data.categories as c}
-        <a class="cat-card" href={`/search?category=${encodeURIComponent(c.category)}`}>
-          <div class="name">{c.category.replace(/_/g, " ")}</div>
+        <a class="cat-card" style="border-left:3px solid {c.color ?? 'var(--border)'}" href={`/search?category=${encodeURIComponent(c.category)}`}>
+          <div class="name"><span class="cat-dot" style="--cat:{c.color ?? 'var(--muted)'}"></span> {c.label ?? c.category.replace(/_/g, " ")}</div>
           <div class="count">{c.count} entities</div>
         </a>
       {/each}

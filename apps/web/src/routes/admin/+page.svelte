@@ -29,7 +29,7 @@
   <div class="container">
     <h2>Admin / Research Console</h2>
     {#if data.apiError}
-      <div class="card" style="border-color:#e74c3c;">
+      <div class="card" style="border-color:var(--risk);">
         <strong>API unreachable:</strong> {data.apiError}
         <div class="meta">base: {data.apiBase} — check the Pages env vars.</div>
       </div>
@@ -119,7 +119,7 @@
       </form>
     </div>
 
-    <div class="card" style="border-color:#e74c3c;">
+    <div class="card" style="border-color:var(--risk);">
       <h3>Danger zone: delete entity</h3>
       <p class="meta">FK-safe removal (relationships, claims, change-events go first). Nothing auto-deletes — every removal is your explicit call.</p>
       <form method="POST" action="?/lookupEntity" style="display:flex; gap:10px;">
@@ -219,7 +219,7 @@
       {/if}
     </div>
 
-    <div class="card" style="border-color:#e74c3c;">
+    <div class="card" style="border-color:var(--risk);">
       <h3>Failed Runs ({data.failedRuns.length})</h3>
       {#each data.failedRuns.slice(0, 10) as r}
         <div class="rel">
@@ -376,7 +376,7 @@
     color: var(--green);
   }
   .reject {
-    border-color: #e74c3c;
-    color: #e74c3c;
+    border-color: var(--risk);
+    color: var(--risk);
   }
 </style>

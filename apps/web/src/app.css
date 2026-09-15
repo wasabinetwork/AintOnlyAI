@@ -1,15 +1,59 @@
 @import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap");
 
 :root {
-  --bg: #0a0a0b;
-  --surface: #141417;
-  --surface-2: #1c1c21;
-  --border: #2a2a31;
-  --text: #ededf0;
-  --muted: #9a9aa6;
-  --accent: #6d5efc;
-  --accent-2: #00d4ff;
-  --green: #2ecc71;
+  /* Brand system (docs/BRAND.md): 70% dark infrastructure, 15% light text,
+     10% cyan/blue, 5% signal colors. Neutrals are the default; neon is
+     signal, not decoration. */
+  --bg: #06142f; /* Midnight Infrastructure */
+  --surface: #0b1f3a; /* Deep Space */
+  --surface-2: #10294a; /* Elevated */
+  --border: #243653; /* Grid Gray */
+  --text: #f4f8ff; /* Infrastructure White */
+  --muted: #8fa3bf; /* Data Gray */
+  --muted-2: #6f849f;
+  --accent: #247bff; /* AI Electric Blue: links, buttons, active */
+  --accent-2: #00d9ff; /* Photon Cyan: primary brand accent */
+  --accent-hover: #42e5ff;
+  --green: #39ff88; /* Neon Fiber Green: growth, positive, infra */
+  --violet: #8b5cf6; /* Photon Violet: research, intelligence */
+  --magenta: #e84dff; /* Photon Magenta: experimental, emerging */
+  --gold: #ffc857; /* Signal Gold: highlights, discoveries */
+  --risk: #ff4d67; /* Risk: conflicts, decline, failed verification */
+  --photon-gradient: linear-gradient(90deg, #00d9ff, #247bff, #8b5cf6, #e84dff);
+  --infra-gradient: linear-gradient(90deg, #39ff88, #00d9ff, #247bff);
+}
+
+/* Category chips (brand system): set --cat inline to the CATEGORY_COLORS hex
+   (e.g. style="--cat:#247BFF"). Dots for graph/legend contexts. */
+.cat-chip {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--cat, var(--muted));
+  border: 1px solid color-mix(in srgb, var(--cat, var(--border)) 55%, transparent);
+  background: color-mix(in srgb, var(--cat, transparent) 12%, transparent);
+  padding: 2px 8px;
+  border-radius: 20px;
+  white-space: nowrap;
+}
+
+.cat-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cat, var(--muted));
+  box-shadow: 0 0 6px color-mix(in srgb, var(--cat, transparent) 80%, transparent);
+  flex-shrink: 0;
+}
+
+.brand-gradient-text {
+  background: var(--photon-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 
 * {
@@ -60,7 +104,10 @@ a {
 }
 
 .brand span {
-  color: var(--accent);
+  background: var(--photon-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 
 .hero {
@@ -74,7 +121,7 @@ a {
   font-weight: 800;
   letter-spacing: -0.03em;
   margin: 0 0 18px;
-  background: linear-gradient(90deg, #fff, #b9b3ff);
+  background: linear-gradient(90deg, #f4f8ff, #00d9ff);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;

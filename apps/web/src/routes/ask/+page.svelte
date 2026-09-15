@@ -65,7 +65,7 @@
     </div>
 
     {#if error}
-      <div class="card" style="border-color:#e74c3c; margin-top:16px;"><strong>Error:</strong> {error}</div>
+      <div class="card" style="border-color:var(--risk); margin-top:16px;"><strong>Error:</strong> {error}</div>
     {/if}
     {#if result}
       <div class="card" style="margin-top:16px;">
