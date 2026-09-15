@@ -21,15 +21,15 @@ const RPCS: Record<string, string> = {
 
 async function rpc(chain: string, method: string, params: unknown[]): Promise<any> {
   const url = RPCS[chain] ?? "";
-  if (!url) throw new Error(`no RPC for chain ${chain}`);
+  if (!url) throw new Error(`no RPC for chain ${chain} — set ${chain === "robinhood" ? "RPC_ROBINHOOD" : "RPC_" + chain.toUpperCase()} (Robinhood chainId 4663)`);
   const res = await fetch(url, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
-  if (!res.ok) throw new Error(`RPC ${res.status}`);
+  if (!res.ok) throw new Error(`RPC ${res.status} on ${chain} — check RPC URL and chainId 4663`);
   const d: any = await res.json();
-  if (d.error) throw new Error(d.error.message ?? "RPC error");
+  if (d.error) throw new Error(d.error.message ?? `RPC error on ${chain}`);
   return d.result;
 }
 

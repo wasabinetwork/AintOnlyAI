@@ -74,14 +74,44 @@
       const accounts = (await eth.request({ method: "eth_requestAccounts" })) as string[];
       const addr = accounts?.[0];
       if (!addr || !/^0x[0-9a-fA-F]{40}$/.test(addr)) throw new Error("Wallet did not return a valid address.");
+      // Ensure Robinhood Chain (4663 / 0x1237) — vercel error "unknown RPC" was viem hitting an unknown chain.
+      const { defineChain } = await import("viem");
+      const robinhood = defineChain({
+        id: 4663,
+        name: "Robinhood",
+        nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+        rpcUrls: {
+          default: { http: ["https://robinhood-mainnet.g.alchemy.com/v2/alch_oTBCWtBP5QNHamSCmISCu", "https://rpc.mainnet.chain.robinhood.com"] },
+        },
+        blockExplorers: { default: { name: "Blockscout", url: "https://robinhoodchain.blockscout.com" } },
+      });
+      try {
+        await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0x1237" }] });
+      } catch (switchErr: unknown) {
+        const se = switchErr as { code?: number };
+        if (se?.code === 4902) {
+          await eth.request({
+            method: "wallet_addEthereumChain",
+            params: [
+              {
+                chainId: "0x1237",
+                chainName: "Robinhood",
+                nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+                rpcUrls: ["https://robinhood-mainnet.g.alchemy.com/v2/alch_oTBCWtBP5QNHamSCmISCu"],
+                blockExplorerUrls: ["https://robinhoodchain.blockscout.com"],
+              },
+            ],
+          });
+        } else if (se?.code === 4001) throw new Error("Network switch rejected — Robinhood Chain (4663) is required for holder verification.");
+      }
       // 1. Get nonce message to sign
       const nonceRes = await fetch(`${API_BASE}/api/v1/billing/nonce?address=${addr}`);
       const nonceData = await nonceRes.json().catch(() => ({}));
       if (!nonceRes.ok) throw new Error(nonceData.error ?? "Failed to get verification message");
       const message: string = nonceData.message;
-      // 2. Sign (personal_sign via viem/wallet)
+      // 2. Sign (personal_sign via viem/wallet, bound to Robinhood chain)
       const { createWalletClient, custom } = await import("viem");
-      const client = createWalletClient({ account: addr as `0x${string}`, transport: custom(eth as never) });
+      const client = createWalletClient({ account: addr as `0x${string}`, chain: robinhood, transport: custom(eth as never) });
       const signature = await client.signMessage({ message });
       // 3. Verify + tier lookup
       const verifyRes = await fetch(`${API_BASE}/api/v1/billing/verify`, {
@@ -90,7 +120,7 @@
         body: JSON.stringify({ address: addr, message, signature }),
       });
       const v = await verifyRes.json().catch(() => ({}));
-      if (!verifyRes.ok) throw new Error(v.error ?? "Verification failed");
+      if (!verifyRes.ok) throw new Error(v.error ?? v.detail ?? "Verification failed");
       walletAddress = addr.toLowerCase();
       walletMessage = message;
       walletSignature = signature;
@@ -101,8 +131,9 @@
       walletError = null;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      if (msg.includes("User rejected") || msg.includes("user rejected")) walletError = "Signature rejected — connect again to apply your holder discount.";
-      else walletError = msg;
+      if (msg.includes("User rejected") || msg.includes("user rejected") || msg.includes("4001")) walletError = "Signature rejected — connect again to apply your holder discount.";
+      else if (msg.includes("unknown RPC") || msg.includes("Unknown RPC")) walletError = "Wallet RPC error — ensure your wallet is on Robinhood Chain (4663). Try switching networks and reconnecting.";
+      else walletError = msg.slice(0, 300);
       walletVerified = false;
     }
     walletBusy = false;
