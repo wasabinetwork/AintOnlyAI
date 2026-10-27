@@ -1,0 +1,12 @@
+**/node_modules/
+**/.svelte-kit/
+**/dist/
+**/build/
+**/.wrangler/
+**/.vite/
+.git/
+**/.git/
+**/*.log
+**/.env
+**/.env.*
+!**/.env.example

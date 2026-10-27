@@ -225,7 +225,7 @@ agentsRouter.post("/criticality/reconcile", agentAuth("publish"), async (c) => {
 agentsRouter.post(
   "/jobs/enqueue",
   agentAuth("research", { cost: 1 }),
-  zValidator("json", z.object({ type: z.string().min(1), payload: z.record(z.any()).optional(), idempotency: z.string().optional() })),
+  zValidator("json", z.object({ type: z.string().min(1), payload: z.record(z.string(), z.any()).optional(), idempotency: z.string().optional() })),
   async (c) => {
     try {
       const { type, payload, idempotency } = c.req.valid("json");
@@ -338,7 +338,7 @@ agentsRouter.post(
 agentsRouter.post(
   "/analyses",
   agentAuth("research"),
-  zValidator("json", z.object({ title: z.string().min(1).max(200), op: z.string().min(1), params: z.record(z.any()).default({}) })),
+  zValidator("json", z.object({ title: z.string().min(1).max(200), op: z.string().min(1), params: z.record(z.string(), z.any()).default({}) })),
   async (c) => {
     const { title, op, params } = c.req.valid("json");
     if (!["upstream", "benefit", "bottleneck", "substitute", "search"].includes(op)) {

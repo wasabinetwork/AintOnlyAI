@@ -96,7 +96,7 @@
       <div class="rel">
         <span style="width:90px;">{d.month}</span>
         <div style="flex:1; background:var(--surface-2); border-radius:6px; height:14px;">
-          <div style="height:100%; width:{(100 * d.count) / maxMonth}%; background:var(--accent); border-radius:6px;" />
+          <div style="height:100%; width:{(100 * d.count) / maxMonth}%; background:var(--accent); border-radius:6px;"></div>
         </div>
         <span class="meta">{d.count} entities</span>
       </div>

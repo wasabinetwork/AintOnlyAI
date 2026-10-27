@@ -38,26 +38,30 @@
     {#if data.cols.length}
       <div style="overflow-x:auto; margin-top:20px;">
         <table style="width:100%; border-collapse:collapse; font-size:14px;">
-          <tr>
-            <th style="text-align:left; padding:8px; color:var(--muted);"></th>
-            {#each data.cols as c}
-              <th style="text-align:left; padding:8px;">
-                {#if c.entity}
-                  <a style="color:var(--accent);" href={entityUrl(c.entity)}>{c.entity.name}</a>
-                {:else}
-                  {c.slug} (not found)
-                {/if}
-              </th>
-            {/each}
-          </tr>
-          {#each rows as r}
-            <tr style="border-top:1px solid var(--border);">
-              <td style="padding:8px; color:var(--muted); white-space:nowrap;">{r.label}</td>
+          <thead>
+            <tr>
+              <th style="text-align:left; padding:8px; color:var(--muted);"></th>
               {#each data.cols as c}
-                <td style="padding:8px; vertical-align:top;">{c.entity ? r.get(c) : "—"}</td>
+                <th style="text-align:left; padding:8px;">
+                  {#if c.entity}
+                    <a style="color:var(--accent);" href={entityUrl(c.entity)}>{c.entity.name}</a>
+                  {:else}
+                    {c.slug} (not found)
+                  {/if}
+                </th>
               {/each}
             </tr>
-          {/each}
+          </thead>
+          <tbody>
+            {#each rows as r}
+              <tr style="border-top:1px solid var(--border);">
+                <td style="padding:8px; color:var(--muted); white-space:nowrap;">{r.label}</td>
+                {#each data.cols as c}
+                  <td style="padding:8px; vertical-align:top;">{c.entity ? r.get(c) : "—"}</td>
+                {/each}
+              </tr>
+            {/each}
+          </tbody>
         </table>
       </div>
     {:else}

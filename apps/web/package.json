@@ -9,16 +9,16 @@
     "typecheck": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json"
   },
   "devDependencies": {
-    "@sveltejs/adapter-cloudflare": "^4.7.0",
-    "@sveltejs/kit": "^2.8.0",
-    "@sveltejs/vite-plugin-svelte": "^3.1.2",
-    "svelte": "^4.2.19",
+    "@sveltejs/adapter-cloudflare": "^4.9.0",
+    "@sveltejs/kit": "^2.70.3",
+    "@sveltejs/vite-plugin-svelte": "^4.0.4",
+    "svelte": "^5.57.3",
     "svelte-check": "^3.8.6",
-    "typescript": "^5.6.0",
-    "vite": "^5.4.0"
+    "typescript": "^5.9.3",
+    "vite": "^5.4.21"
   },
   "dependencies": {
     "@aintonlyai/shared": "workspace:*",
-    "viem": "^2.56.5"
+    "viem": "^2.57.12"
   }
 }
