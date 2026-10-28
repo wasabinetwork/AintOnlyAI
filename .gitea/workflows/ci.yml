@@ -40,6 +40,7 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+      # Coolify uses the repo's read-only Gitea SSH key over the private host gateway.
       APP_UUID: gn691ajagal2yfbzh5taks3j
     steps:
       - uses: actions/checkout@v4
