@@ -9,6 +9,9 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    container:
+      image: node:22
+      options: --network=bc7cx7bx6x01z0m4qrtxqr6o --add-host=cerberus.gama.works:host-gateway --cpus=1 --memory=3g
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -28,6 +31,9 @@ jobs:
     needs: check
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    container:
+      image: node:22
+      options: --network=bc7cx7bx6x01z0m4qrtxqr6o --add-host=cerberus.gama.works:host-gateway --cpus=1 --memory=3g
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
