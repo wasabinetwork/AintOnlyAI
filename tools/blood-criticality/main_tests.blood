@@ -1,0 +1,81 @@
+namespace criticality
+
+priv fn no_coverage() -> Coverage {
+    Coverage { switching_cost: false, lead_time_days: false, market_share_pct: false }
+}
+
+test "score matches reference: sparse entity" {
+    let cats: Vec<str> = []
+    let b = score_breakdown(0, 0, 0, 0, 0, 0, move cats, "United States", no_coverage())
+    assert b.score == 38
+    assert b.version == "v1"
+    assert b.weights.downstream == 0.3 && b.weights.substitutes_inverse == 0.25
+    assert b.weights.concentration == 0.2 && b.weights.geography == 0.15 && b.weights.uniqueness == 0.1
+    assert b.components.downstream.value == 0.0 && b.components.downstream.direct == 0 && b.components.downstream.transitive == 0
+    assert b.components.substitutes_inverse.value == 1.0 && b.components.substitutes_inverse.substitutes == 0
+    assert b.components.concentration.value == 0.4 && b.components.concentration.categories.len() == 0
+    assert b.components.geography.value == 0.0 && b.components.geography.share == 0.0
+    assert b.components.uniqueness.value == 0.5 && b.components.uniqueness.sole_supplier_bonus
+    assert !b.coverage.switching_cost && !b.coverage.lead_time_days && !b.coverage.market_share_pct
+}
+
+test "score matches reference: amd seed entity" {
+    let b = score_breakdown(4, 35, 3, 10, 9, 0, ["compute", "semiconductors"], "United States", no_coverage())
+    assert b.score == 67
+    assert b.components.downstream.value == 1.0 && b.components.downstream.direct == 4 && b.components.downstream.transitive == 35
+    assert b.components.substitutes_inverse.value == 0.4 && b.components.substitutes_inverse.substitutes == 3
+    assert b.components.concentration.value == 0.6666666666666667 && b.components.concentration.categories.len() == 2
+    assert b.components.geography.value == 0.9 && b.components.geography.share == 0.9
+    assert b.components.uniqueness.value == 0.0 && b.components.uniqueness.verified_claims == 0 && !b.components.uniqueness.sole_supplier_bonus
+}
+
+test "score matches reference: verified claims and sole supplier" {
+    let cov = Coverage { switching_cost: true, lead_time_days: false, market_share_pct: true }
+    let b = score_breakdown(1, 1, 0, 5, 4, 1, ["capital"], "United States", move cov)
+    assert b.score == 60
+    assert b.components.uniqueness.value == 0.55 && b.components.uniqueness.verified_claims == 1 && b.components.uniqueness.sole_supplier_bonus
+    assert b.coverage.switching_cost && !b.coverage.lead_time_days && b.coverage.market_share_pct
+}
+
+test "decode_categories filters empty strings" {
+    let cats = decode_categories("[\"cloud\",\"\",\"data_centers\"]")
+    assert cats.len() == 2 && cats[0] == "cloud" && cats[1] == "data_centers"
+    assert decode_categories("[]").len() == 0
+}
+
+test "refresh_ids dedupes preserving order and honors cap" {
+    let ids = refresh_ids(["a", "b", "a", "c"], 2)
+    assert ids.len() == 2 && ids[0] == "a" && ids[1] == "b"
+    let all = refresh_ids(["a", "b", "a", "c"], 25)
+    assert all.len() == 3 && all[0] == "a" && all[1] == "b" && all[2] == "c"
+    assert refresh_ids(["a"], 0).len() == 0
+}
+
+test "research_tier matches reference cases" {
+    let low = research_tier(.Some(99), .Some("data_center"), .None, .Some("Inactive"))
+    assert low.days == 365 && low.tier == "low" && low.reason == "status=inactive"
+
+    let paper = research_tier(.Some(99), .Some("paper"), .None, .None)
+    assert paper.days == 180 && paper.tier == "static" && paper.reason == "type=paper"
+
+    let infra = research_tier(.Some(70), .Some("data_center"), .None, .None)
+    assert infra.days == 1 && infra.tier == "daily" && infra.reason == "score=70 + critical-infra"
+
+    let lab = research_tier(.Some(20), .Some("research_lab"), .None, .None)
+    assert lab.days == 30 && lab.tier == "monthly" && lab.reason == "score=20 + research-lab"
+
+    let project = research_tier(.Some(50), .Some("project"), .None, .None)
+    assert project.days == 30 && project.tier == "monthly" && project.reason == "score=50"
+
+    let univ_ticker = research_tier(.Some(25), .Some("university"), .Some("NVDA"), .None)
+    assert univ_ticker.days == 7 && univ_ticker.tier == "weekly" && univ_ticker.reason == "score=25 + public-company"
+
+    let null_project = research_tier(.None, .Some("project"), .None, .None)
+    assert null_project.days == 90 && null_project.tier == "quarterly" && null_project.reason == "score=null + small-project"
+
+    let none = research_tier(.None, .None, .None, .None)
+    assert none.days == 30 && none.tier == "default" && none.reason == "score=null"
+
+    let ticker_none = research_tier(.None, .None, .Some("NVDA"), .None)
+    assert ticker_none.days == 7 && ticker_none.tier == "weekly" && ticker_none.reason == "score=null + public-company"
+}

@@ -1,0 +1,175 @@
+namespace aintonly_edge
+
+priv fn nvidia_json() -> str {
+    r#"{"id":"nvidia","license":"CC-BY-4.0","type":"company","name":"NVIDIA & <Friends>","slug":"nvidia","aliases":[],"description":"Accelerated computing & AI chips <script>alert(1)</script>","website":"https://www.nvidia.com","country":"United States","founded":1993,"status":"active","categories":["compute","semiconductors"],"subcategories":["gpu"],"tags":["ai"],"metrics":{},"confidence":0.95,"ai_adjacency_score":88,"criticality_score":72,"visibility":"public","ticker":"NVDA","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","last_researched_at":null,"last_verified_at":null,"next_research_at":null,"overdue":null}"#
+}
+
+priv fn list_json() -> str {
+    r#"{"count":1,"results":[{"id":"nvidia","type":"company","name":"NVIDIA & <Friends>","slug":"nvidia","aliases":[],"description":"Accelerated computing & AI chips <script>alert(1)</script>","website":"https://www.nvidia.com","country":"United States","founded":1993,"status":"active","categories":["compute","semiconductors"],"subcategories":["gpu"],"tags":["ai"],"metrics":{},"confidence":0.95,"ai_adjacency_score":88,"criticality_score":72,"visibility":"public","ticker":"NVDA","created_at":"2026-01-01T00:00:00.000Z","updated_at":"2026-01-01T00:00:00.000Z","last_researched_at":null,"last_verified_at":null,"next_research_at":null,"overdue":null}]}"#
+}
+
+priv fn rels_json() -> str {
+    r#"{"count":3,"results":[{"id":"r1","subject_id":"nvidia","predicate":"DEPENDS_ON","object_id":"tsmc","agent_id":null,"confidence":0.9,"verified":true,"source_ids":[],"valid_from":null,"valid_to":null,"created_at":"2026-01-01T00:00:00.000Z"},{"id":"r2","subject_id":"microsoft","predicate":"USES","object_id":"nvidia","agent_id":null,"confidence":0.9,"verified":true,"source_ids":[],"valid_from":null,"valid_to":null,"created_at":"2026-01-01T00:00:00.000Z"},{"id":"r3","subject_id":"amd","predicate":"COMPETES_WITH","object_id":"intel","agent_id":null,"confidence":0.5,"verified":false,"source_ids":[],"valid_from":null,"valid_to":null,"created_at":"2026-01-01T00:00:00.000Z"}]}"#
+}
+
+priv fn get(path: str) -> artery.Response needs { aintonly_edge.App, artery.RequestData } {
+    aintonly_edge.App.handle(artery.Request.of("GET", path))
+}
+
+test "health returns service metadata" {
+    provide { artery.Testing, aintonly_edge.App.Live } {
+        let res = get("/health")
+        assert res.status == 200
+        assert (res.headers.get("content-type") ?? "") == "application/json"
+        assert res.text_body() == "{\"ok\":true,\"service\":\"aintonly-edge\",\"runtime\":\"blood-artery\"}"
+    }
+}
+
+test "home fetches the public API and escapes entity HTML" {
+    provide { artery.Testing, aintonly_edge.App.Live } {
+        artery.VarsControl.set("API_BASE", "https://api.test")
+        artery.FetchControl.reply(
+            "https://api.test/api/v1/entities?limit=12&sort=connections&hide_stubs=1",
+            artery.Response.json(200, list_json()),
+        )
+        let res = get("/")
+        assert res.status == 200
+        assert (res.headers.get("content-type") ?? "") == "text/html; charset=utf-8"
+        assert (res.headers.get("cache-control") ?? "") == "public, max-age=60"
+        let body = res.text_body()
+        assert body.contains("<title>AintOnlyAI — AI Era Directory (edge)</title>")
+        assert body.contains("<a href=\"/company/nvidia\">NVIDIA &amp; &lt;Friends&gt;</a>")
+        assert body.contains("criticality 72/100")
+        assert body.contains("compute · semiconductors")
+        assert body.contains("Accelerated computing &amp; AI chips &lt;script&gt;alert(1)&lt;/script&gt;")
+        assert !body.contains("<script>alert(1)</script>")
+    }
+}
+
+test "directory forwards query filters and renders cards" {
+    provide { artery.Testing, aintonly_edge.App.Live } {
+        artery.VarsControl.set("API_BASE", "https://api.test/")
+        artery.FetchControl.reply(
+            "https://api.test/api/v1/entities?limit=5&sort=connections&hide_stubs=1&type=company&q=AI%20chips",
+            artery.Response.json(200, list_json()),
+        )
+        let res = get("/directory?q=AI%20chips&type=company&limit=5")
+        assert res.status == 200
+        assert res.text_body().contains("<h1>Directory · company</h1>")
+        assert res.text_body().contains("1 public entry")
+        assert res.text_body().contains("<a href=\"/company/nvidia\">NVIDIA &amp; &lt;Friends&gt;</a>")
+        let sent = artery.FetchControl.sent()
+        assert sent.len() == 1
+        assert sent[0].url == "https://api.test/api/v1/entities?limit=5&sort=connections&hide_stubs=1&type=company&q=AI%20chips"
+    }
+}
+
+test "directory rejects a non-numeric limit" {
+    provide { artery.Testing, aintonly_edge.App.Live } {
+        let res = get("/directory?limit=lots")
+        assert res.status == 400
+    }
+}
+
+test "directory handles an empty result with a message" {
+    provide { artery.Testing, aintonly_edge.App.Live } {
+        artery.VarsControl.set("API_BASE", "https://api.test")
+        artery.FetchControl.reply(
+            "https://api.test/api/v1/entities?limit=24&sort=connections&hide_stubs=1&q=zzzz",
+            artery.Response.json(200, r#"{"count":0,"results":[]}"#),
+        )
+        let res = get("/directory?q=zzzz")
+        assert res.status == 200
+        assert res.text_body().contains("0 public entries")
+        assert res.text_body().contains("No entries matched. Try a different search.")
+    }
+}
+
+test "entity page renders details and relationships" {
+    provide { artery.Testing, aintonly_edge.App.Live } {
+        artery.VarsControl.set("API_BASE", "https://api.test")
+        artery.FetchControl.reply("https://api.test/api/v1/entities/nvidia", artery.Response.json(200, nvidia_json()))
+        artery.FetchControl.reply("https://api.test/api/v1/entities/nvidia/relationships", artery.Response.json(200, rels_json()))
+        let res = get("/company/nvidia")
+        assert res.status == 200
+        let body = res.text_body()
+        assert body.contains("<h1>NVIDIA &amp; &lt;Friends&gt;</h1>")
+        assert body.contains("<p class=\"crumb\"><a href=\"/directory\">Directory</a> / company</p>")
+        assert body.contains("<dt>Ticker</dt><dd>NVDA</dd>")
+        assert body.contains("<dt>Country</dt><dd>United States</dd>")
+        assert body.contains("<dt>Founded</dt><dd>1993</dd>")
+        assert body.contains("<dt>Criticality</dt><dd>72/100</dd>")
+        assert body.contains("<dt>AI adjacency</dt><dd>88</dd>")
+        assert body.contains("<a href=\"https://www.nvidia.com\" rel=\"nofollow noopener\">www.nvidia.com</a>")
+        assert body.contains("<li><span class=\"dir\">depends on</span> <span class=\"pred\">DEPENDS_ON</span> <a href=\"/id/tsmc\">tsmc</a></li>")
+        assert body.contains("<li><span class=\"dir\">referenced by</span> <span class=\"pred\">USES</span> <a href=\"/id/microsoft\">microsoft</a></li>")
+        assert !body.contains("amd")
+        assert body.contains("<a href=\"/json/nvidia\">JSON view</a>")
+        assert body.contains("<a href=\"https://api.test/api/v1/entities/nvidia\">Upstream API</a>")
+        assert body.contains("<li>compute</li><li>semiconductors</li>")
+    }
+}
+
+test "entity page redirects a wrong type segment to canonical" {
+    provide { artery.Testing, aintonly_edge.App.Live } {
+        artery.VarsControl.set("API_BASE", "https://api.test")
+        artery.FetchControl.reply("https://api.test/api/v1/entities/nvidia", artery.Response.json(200, nvidia_json()))
+        let res = get("/product/nvidia")
+        assert res.status == 301
+        assert res.headers.get("location") == .Some("/company/nvidia")
+    }
+}
+
+test "entity page maps upstream 404, 500, and unreachable to 404/502" {
+    provide { artery.Testing, aintonly_edge.App.Live } {
+        artery.VarsControl.set("API_BASE", "https://api.test")
+        artery.FetchControl.reply("https://api.test/api/v1/entities/missing", artery.Response.json(404, r#"{"error":"not found"}"#))
+        let missing = get("/company/missing")
+        assert missing.status == 404
+        assert missing.text_body().contains("No entity matches missing.")
+        artery.FetchControl.reply("https://api.test/api/v1/entities/broken", artery.Response.json(500, r#"{"error":"boom"}"#))
+        let broken = get("/company/broken")
+        assert broken.status == 502
+        assert broken.text_body().contains("The public API answered 500.")
+        let down = get("/company/unreachable")
+        assert down.status == 502
+        assert down.text_body().contains("The public API is unreachable.")
+    }
+}
+
+test "json view proxies the entity and defaults 404/502" {
+    provide { artery.Testing, aintonly_edge.App.Live } {
+        artery.VarsControl.set("API_BASE", "https://api.test")
+        artery.FetchControl.reply("https://api.test/api/v1/entities/nvidia", artery.Response.json(200, nvidia_json()))
+        let ok = get("/json/nvidia")
+        assert ok.status == 200
+        assert (ok.headers.get("content-type") ?? "") == "application/json"
+        assert (ok.headers.get("cache-control") ?? "") == "public, max-age=60"
+        assert (ok.headers.get("access-control-allow-origin") ?? "") == "*"
+        assert ok.text_body() == nvidia_json()
+        artery.FetchControl.reply("https://api.test/api/v1/entities/missing", artery.Response.json(404, r#"{"error":"not found"}"#))
+        let missing = get("/json/missing")
+        assert missing.status == 404 && missing.text_body() == "{\"error\":\"not found\"}"
+        artery.FetchControl.reply("https://api.test/api/v1/entities/broken", artery.Response.json(503, r#"{"error":"down"}"#))
+        let broken = get("/json/broken")
+        assert broken.status == 502 && broken.text_body() == "{\"error\":\"upstream error\"}"
+    }
+}
+
+test "id route resolves a slug to its canonical URL" {
+    provide { artery.Testing, aintonly_edge.App.Live } {
+        artery.VarsControl.set("API_BASE", "https://api.test")
+        artery.FetchControl.reply("https://api.test/api/v1/entities/nvidia", artery.Response.json(200, nvidia_json()))
+        let res = get("/id/NVIDIA")
+        assert res.status == 301 && res.headers.get("location") == .Some("/company/nvidia")
+    }
+}
+
+test "unknown routes render a 404 page and wrong methods get 405" {
+    provide { artery.Testing, aintonly_edge.App.Live } {
+        let res = get("/nope")
+        assert res.status == 404
+        assert res.text_body().contains("There is no page at /nope.")
+        assert aintonly_edge.App.handle(artery.Request.of("POST", "/")).status == 405
+    }
+}
