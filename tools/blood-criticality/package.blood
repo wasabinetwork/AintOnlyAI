@@ -1,0 +1,10 @@
+Package {
+    name: "criticality"
+    version: "0.1.0"
+    entry: "criticality.main"
+    deps: [
+        Dep { name: "pg", source: .Git { url: "https://github.com/anomalyco/blood.git", rev: "4f1a6381e3b9a38d00200d597767291fcd2cf30e", path: "pkg/pg" }, caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "tls", source: .Git { url: "https://github.com/anomalyco/blood.git", rev: "4f1a6381e3b9a38d00200d597767291fcd2cf30e", path: "pkg/tls" }, caps: [.Fs] }
+        Dep { name: "tls.io", source: .Git { url: "https://github.com/anomalyco/blood.git", rev: "4f1a6381e3b9a38d00200d597767291fcd2cf30e", path: "pkg/tls/io" }, caps: [.Fs, .Net] }
+    ]
+}

@@ -1,0 +1,691 @@
+namespace criticality;
+
+/// Criticality Score v1 (port of apps/api/src/lib/criticality.ts).
+/// Reads the same PostgreSQL schema and produces the same JSON breakdown.
+pub const CRITICALITY_VERSION: str = "v1"
+
+@derive(std.Json)
+pub struct Weights {
+    pub downstream: f64
+    pub substitutes_inverse: f64
+    pub concentration: f64
+    pub geography: f64
+    pub uniqueness: f64
+}
+
+pub const CRITICALITY_WEIGHTS: Weights = Weights {
+    downstream: 0.3,
+    substitutes_inverse: 0.25,
+    concentration: 0.2,
+    geography: 0.15,
+    uniqueness: 0.1
+}
+
+@derive(std.Json)
+pub struct Coverage {
+    pub switching_cost: bool
+    pub lead_time_days: bool
+    pub market_share_pct: bool
+}
+
+@derive(std.Json)
+pub struct DownstreamComponent {
+    pub value: f64
+    pub direct: u64
+    pub transitive: u64
+}
+
+@derive(std.Json)
+pub struct SubstitutesComponent {
+    pub value: f64
+    pub substitutes: u64
+}
+
+@derive(std.Json)
+pub struct ConcentrationComponent {
+    pub value: f64
+    pub categories: Vec<str>
+}
+
+@derive(std.Json)
+pub struct GeographyComponent {
+    pub value: f64
+    pub country: str
+    pub share: f64
+}
+
+@derive(std.Json)
+pub struct UniquenessComponent {
+    pub value: f64
+    pub verified_claims: u64
+    pub sole_supplier_bonus: bool
+}
+
+@derive(std.Json)
+pub struct Components {
+    pub downstream: DownstreamComponent
+    pub substitutes_inverse: SubstitutesComponent
+    pub concentration: ConcentrationComponent
+    pub geography: GeographyComponent
+    pub uniqueness: UniquenessComponent
+}
+
+@derive(std.Json)
+pub struct CriticalityBreakdown {
+    pub score: u64
+    pub version: str
+    pub weights: Weights
+    pub coverage: Coverage
+    pub components: Components
+}
+
+@derive(std.Json)
+pub struct ImpactSimulation {
+    pub direct_dependents: u64
+    pub transitive_dependents: u64
+    pub sample_paths: Vec<Vec<Option<str>>>
+}
+
+@derive(std.Json)
+pub struct RefreshRow {
+    pub id: str
+    pub old_score: Option<i64>
+    pub new_score: u64
+}
+
+@derive(std.Json)
+pub struct DumpRow {
+    pub id: str
+    pub criticality: CriticalityBreakdown
+}
+
+@derive(std.Json)
+pub struct FreshnessTier {
+    pub days: u64
+    pub tier: str
+    pub reason: str
+}
+
+@derive(Eq, Show)
+pub struct AppError {
+    pub message: str
+}
+
+/// Pure score computation: mirrors computeCriticality() arithmetic in criticality.ts.
+pub fn score_breakdown(
+    direct: u64,
+    transitive: u64,
+    substitutes: u64,
+    category_count: u64,
+    geo_count: u64,
+    verified_claims: u64,
+    move categories: Vec<str>,
+    move country: str,
+    move coverage: Coverage,
+) -> CriticalityBreakdown {
+    let downstream_norm = std.num.min(transitive.to_f64() / 30.0, 1.0)
+    let substitutes_inverse = if substitutes == 0 {
+        1.0
+    } else {
+        std.num.max(0.0, 1.0 - substitutes.to_f64() / 5.0)
+    }
+    let concentration = if categories.len() > 0 {
+        std.num.max(0.0, 1.0 - category_count.to_f64() / 30.0)
+    } else {
+        0.4
+    }
+    let geo_share = if category_count > 0 {
+        geo_count.to_f64() / category_count.to_f64()
+    } else {
+        0.0
+    }
+    let geo_value = std.num.min(geo_share, 1.0)
+    let sole_supplier_bonus = substitutes == 0
+    let uniqueness_raw = std.num.min(verified_claims.to_f64() / 10.0, 1.0) * 0.5 +
+        (if sole_supplier_bonus { 0.5 } else { 0.0 })
+    let uniqueness_value = std.num.min(uniqueness_raw, 1.0)
+    let weighted = CRITICALITY_WEIGHTS.downstream * downstream_norm +
+        CRITICALITY_WEIGHTS.substitutes_inverse * substitutes_inverse +
+        CRITICALITY_WEIGHTS.concentration * concentration +
+        CRITICALITY_WEIGHTS.geography * geo_value +
+        CRITICALITY_WEIGHTS.uniqueness * uniqueness_value
+    let score = std.f64.round(100.0 * weighted).to_u64()
+    CriticalityBreakdown {
+        score,
+        version: CRITICALITY_VERSION,
+        weights: CRITICALITY_WEIGHTS,
+        coverage,
+        components: Components {
+            downstream: DownstreamComponent { value: downstream_norm, direct, transitive },
+            substitutes_inverse: SubstitutesComponent { value: substitutes_inverse, substitutes },
+            concentration: ConcentrationComponent { value: concentration, categories },
+            geography: GeographyComponent { value: geo_value, country, share: geo_share },
+            uniqueness: UniquenessComponent { value: uniqueness_value, verified_claims, sole_supplier_bonus }
+        }
+    }
+}
+
+/// Pure research freshness tier (port of apps/api/src/lib/freshness.ts researchTier).
+pub fn research_tier(
+    score: Option<i64>,
+    type_name: Option<str>,
+    ticker: Option<str>,
+    status: Option<str>,
+) -> FreshnessTier {
+    let status_raw: str = match status {
+        .Some(v) => v,
+        .None => "active"
+    }
+    let status_text = std.text.lower(status_raw)
+    let is_low_status = status_text == "inactive" || status_text == "historical" ||
+        status_text == "archived" || status_text == "defunct"
+    if is_low_status {
+        return FreshnessTier { days: 365u64, tier: "low", reason: "status=$status_text" }
+    }
+    let type_text: str = match type_name {
+        .Some(v) => v,
+        .None => ""
+    }
+    if type_text.len() > 0 && (type_text == "paper" || type_text == "event") {
+        return FreshnessTier { days: 180u64, tier: "static", reason: "type=$type_text" }
+    }
+    let has_score = score is .Some(_)
+    let score_value: i64 = match score {
+        .Some(v) => v,
+        .None => 0i64
+    }
+    let init_days: u64 = if !has_score {
+        30u64
+    } else if score_value >= 60i64 {
+        7u64
+    } else if score_value >= 40i64 {
+        30u64
+    } else {
+        90u64
+    }
+    let days = init_days
+    let init_tier: str = if !has_score {
+        "default"
+    } else if score_value >= 60i64 {
+        "weekly"
+    } else if score_value >= 40i64 {
+        "monthly"
+    } else {
+        "quarterly"
+    }
+    let tier = init_tier
+    let score_label: str = if has_score {
+        std.text.show(score_value)
+    } else {
+        "null"
+    }
+    let why: str = "score=$score_label"
+    let is_infra = type_text == "data_center" || type_text == "facility" || type_text == "energy_project"
+    if is_infra && score_value >= 60i64 {
+        days = 1u64
+        tier = "daily"
+        why.push(" + critical-infra")
+    }
+    let has_ticker = match ticker {
+        .Some(t) => t.len() > 0,
+        .None => false
+    }
+    if has_ticker {
+        if days > 7u64 {
+            days = 7u64
+            tier = "weekly"
+        }
+        why.push(" + public-company")
+    }
+    let is_lab = type_text == "research_lab" || type_text == "university"
+    if type_text.len() > 0 && is_lab && days > 30u64 {
+        days = 30u64
+        tier = "monthly"
+        why.push(" + research-lab")
+    }
+    if type_text == "project" && days < 90u64 && score_value < 40i64 {
+        days = 90u64
+        tier = "quarterly"
+        why.push(" + small-project")
+    }
+    FreshnessTier { days, tier, reason: why }
+}
+
+// --- PostgreSQL access -----------------------------------------------------
+
+priv const ENTITY_SQL: str = """
+    SELECT
+        categories::text,
+        country,
+        COALESCE((metrics ? 'switching_cost' AND metrics->'switching_cost' IS DISTINCT FROM 'null'::jsonb AND metrics->>'switching_cost' <> ''), false),
+        COALESCE((metrics ? 'lead_time_days' AND metrics->'lead_time_days' IS DISTINCT FROM 'null'::jsonb AND metrics->>'lead_time_days' <> ''), false),
+        COALESCE((metrics ? 'market_share_pct' AND metrics->'market_share_pct' IS DISTINCT FROM 'null'::jsonb AND metrics->>'market_share_pct' <> ''), false)
+    FROM entities WHERE id = $1 LIMIT 1
+    """
+
+priv const SUBSTITUTES_SQL: str = "SELECT COUNT(*)::int AS n FROM relationships WHERE predicate = 'COMPETES_WITH' AND (subject_id = $1 OR object_id = $1)"
+priv const VERIFIED_CLAIMS_SQL: str = "SELECT COUNT(*) FILTER (WHERE verified = true)::int AS verified FROM claims WHERE subject_entity_id = $1"
+priv const CATEGORY_COUNT_SQL: str = "SELECT COUNT(DISTINCT id)::int AS n FROM entities WHERE categories @> to_jsonb(ARRAY[$1])"
+priv const GEO_COUNT_SQL: str = "SELECT COUNT(DISTINCT id)::int AS n FROM entities WHERE categories @> to_jsonb(ARRAY[$1]) AND country = $2"
+
+priv const DOWNSTREAM_DIRECT_SQL: str = "SELECT COUNT(DISTINCT subject_id)::int AS n FROM relationships WHERE object_id = $1"
+priv const DOWNSTREAM_TRANSITIVE_SQL: str = """
+    WITH RECURSIVE g AS (
+      SELECT subject_id AS id, 1 AS depth FROM relationships WHERE object_id = $1
+      UNION
+      SELECT r.subject_id, g.depth + 1 FROM relationships r JOIN g ON r.object_id = g.id
+      WHERE g.depth < $2 AND r.subject_id <> $1
+    )
+    SELECT COUNT(DISTINCT id)::int AS n FROM g
+    """
+
+priv const IMPACT_PATHS_SQL: str = """
+    WITH RECURSIVE g AS (
+      SELECT subject_id AS id, 1 AS depth, ARRAY[subject_id] AS path
+      FROM relationships WHERE object_id = $1
+      UNION
+      SELECT r.subject_id, g.depth + 1, g.path || r.subject_id
+      FROM relationships r JOIN g ON r.object_id = g.id
+      WHERE g.depth < 4 AND r.subject_id <> ALL(g.path) AND r.subject_id <> $1
+    )
+    SELECT path FROM g ORDER BY depth DESC LIMIT 5
+    """
+
+priv const ENTITY_EXISTS_SQL: str = "SELECT id FROM entities WHERE id = $1 LIMIT 1"
+priv const OLD_SCORE_SQL: str = "SELECT criticality_score FROM entities WHERE id = $1 LIMIT 1"
+priv const UPDATE_SCORE_SQL: str = "UPDATE entities SET criticality_score = $1 WHERE id = $2"
+priv const INSERT_CHANGE_SQL: str = "INSERT INTO change_events (entity_id, field, old_value, new_value, confidence) VALUES ($1, 'criticality_score', $2::jsonb, $3::jsonb, '1')"
+priv const ALL_IDS_SQL: str = "SELECT id FROM entities ORDER BY id"
+
+priv fn query(
+    mut conn: pg.Conn,
+    sql: str,
+    params: [pg.Param],
+    stmt_id: u64,
+) -> pg.QueryResult needs { std.sys.Host } fails { AppError } {
+    try {
+        conn.query(sql, params, stmt_id, pg.PrepareMode.Auto)?
+    } catch {
+        e => fail AppError { message: std.text.show(e) }
+    }
+}
+
+priv fn exec(
+    mut conn: pg.Conn,
+    sql: str,
+    params: [pg.Param],
+    stmt_id: u64,
+) -> i64 needs { std.sys.Host } fails { AppError } {
+    try {
+        conn.exec(sql, params, stmt_id, pg.PrepareMode.Auto)?
+    } catch {
+        e => fail AppError { message: std.text.show(e) }
+    }
+}
+
+pub fn connect_db() -> pg.Conn needs { std.sys.Host } fails { AppError } {
+    let url = match std.sys.Env.var("DATABASE_URL") {
+        .Some(v) => v,
+        .None => fail AppError { message: "DATABASE_URL is not set" }
+    }
+    try {
+        let config = pg.Config.from_url(url)?
+        pg.connect(config)?
+    } catch {
+        e => fail AppError { message: std.text.show(e) }
+    }
+}
+
+priv fn cell_text(row: [Option<Vec<u8>>], idx: u64) -> str {
+    if idx >= row.len() { return "" }
+    match row[idx] {
+        .Some(bytes) => std.text.from_utf8_slice(bytes) ?? "",
+        .None => ""
+    }
+}
+
+priv fn cell_opt_i64(row: [Option<Vec<u8>>], idx: u64) -> Option<i64> {
+    if idx >= row.len() { return .None }
+    match row[idx] {
+        .Some(bytes) => {
+            let text = std.text.from_utf8_slice(bytes) ?? ""
+            .Some(std.num.parse_i64(text) ?? 0i64)
+        }
+        .None => .None
+    }
+}
+
+priv fn scalar_u64(qr: pg.QueryResult) -> u64 {
+    if qr.rows.len() == 0 { return 0 }
+    std.num.parse_u64(cell_text(qr.rows[0], 0)) ?? 0
+}
+
+priv fn decode_categories(text: str) -> Vec<str> {
+    let raw: Vec<str> = try {
+        std.json.decode<Vec<str>>(text)?
+    } catch {
+        _ => []
+    }
+    let out: Vec<str> = []
+    for c in move raw {
+        if c.len() > 0 { out.push(c) }
+    }
+    out
+}
+
+pub fn downstream_count(
+    mut conn: pg.Conn,
+    entity_id: str,
+    depth: u64,
+) -> (u64, u64) needs { std.sys.Host } fails { AppError } {
+    let direct = scalar_u64(query(mut conn, DOWNSTREAM_DIRECT_SQL, [pg.Param.text(entity_id)], 10u64)?)
+    let depth_text = std.text.show(depth)
+    let transitive = scalar_u64(query(
+        mut conn,
+        DOWNSTREAM_TRANSITIVE_SQL,
+        [pg.Param.text(entity_id), pg.Param.text(depth_text)],
+        11u64,
+    )?)
+    (direct, transitive)
+}
+
+pub fn compute_criticality(
+    mut conn: pg.Conn,
+    entity_id: str,
+) -> Option<CriticalityBreakdown> needs { std.sys.Host } fails { AppError } {
+    let ent_qr = query(mut conn, ENTITY_SQL, [pg.Param.text(entity_id)], 1u64)?
+    if ent_qr.rows.len() == 0 { return .None }
+    let categories = decode_categories(cell_text(ent_qr.rows[0], 0))
+    let country = cell_text(ent_qr.rows[0], 1)
+    let coverage = Coverage {
+        switching_cost: cell_text(ent_qr.rows[0], 2) == "t",
+        lead_time_days: cell_text(ent_qr.rows[0], 3) == "t",
+        market_share_pct: cell_text(ent_qr.rows[0], 4) == "t"
+    }
+    let substitutes_qr = query(mut conn, SUBSTITUTES_SQL, [pg.Param.text(entity_id)], 2u64)?
+    let substitutes = scalar_u64(substitutes_qr)
+    let claims_qr = query(mut conn, VERIFIED_CLAIMS_SQL, [pg.Param.text(entity_id)], 3u64)?
+    let verified_claims = scalar_u64(claims_qr)
+    let category_count: u64 = if categories.len() == 0 {
+        0
+    } else {
+        scalar_u64(query(mut conn, CATEGORY_COUNT_SQL, [pg.Param.text(categories[0])], 4u64)?)
+    }
+    let geo_count: u64 = if categories.len() > 0 && country.len() > 0 {
+        scalar_u64(query(
+            mut conn,
+            GEO_COUNT_SQL,
+            [pg.Param.text(categories[0]), pg.Param.text(country)],
+            5u64,
+        )?)
+    } else {
+        0
+    }
+    let (direct, transitive) = downstream_count(mut conn, entity_id, 3u64)?
+    .Some(score_breakdown(
+        direct,
+        transitive,
+        substitutes,
+        category_count,
+        geo_count,
+        verified_claims,
+        move categories,
+        move country,
+        move coverage,
+    ))
+}
+
+pub fn impact_simulation(
+    mut conn: pg.Conn,
+    entity_id: str,
+) -> Option<ImpactSimulation> needs { std.sys.Host } fails { AppError } {
+    let check_qr = query(mut conn, ENTITY_EXISTS_SQL, [pg.Param.text(entity_id)], 6u64)?
+    if check_qr.rows.len() == 0 { return .None }
+    let (direct, transitive) = downstream_count(mut conn, entity_id, 4u64)?
+    let paths_qr = query(mut conn, IMPACT_PATHS_SQL, [pg.Param.text(entity_id)], 7u64)?
+    let paths: Vec<Vec<Option<str>>> = []
+    for i in 0..paths_qr.rows.len() {
+        let path_text = cell_text(paths_qr.rows[i], 0)
+        let decoded: Vec<Option<str>> = try {
+            pg.decode_text_array(path_text)?
+        } catch {
+            _ => []
+        }
+        let path: Vec<Option<str>> = []
+        for p in move decoded { path.push(p) }
+        path.push(.Some(entity_id.clone()))
+        paths.push(move path)
+    }
+    .Some(ImpactSimulation { direct_dependents: direct, transitive_dependents: transitive, sample_paths: paths })
+}
+
+priv fn refresh_ids(raw_ids: Vec<str>, cap: u64) -> Vec<str> {
+    let ids: Vec<str> = []
+    if cap == 0 { return ids }
+    let seen: Set<str> = Set.new()
+    for id in raw_ids {
+        if seen.insert(id.clone()) {
+            ids.push(id.clone())
+            if ids.len() >= cap { break }
+        }
+    }
+    ids
+}
+
+pub fn refresh_criticality(
+    mut conn: pg.Conn,
+    raw_ids: Vec<str>,
+    cap: u64,
+) -> Vec<RefreshRow> needs { std.sys.Host } fails { AppError } {
+    let out: Vec<RefreshRow> = []
+    let ids = refresh_ids(raw_ids, cap)
+    for id in move ids {
+        let breakdown = match compute_criticality(mut conn, id)? {
+            .Some(b) => b,
+            .None => continue
+        }
+        let old_qr = query(mut conn, OLD_SCORE_SQL, [pg.Param.text(id)], 8u64)?
+        if old_qr.rows.len() == 0 { continue }
+        let old_score = cell_opt_i64(old_qr.rows[0], 0)
+        let new_score = breakdown.score
+        let new_i64 = new_score.to_i64()
+        let unchanged = match old_score {
+            .Some(v) => v == new_i64,
+            .None => false
+        }
+        if unchanged { continue }
+        let score_text = std.text.show(new_score)
+        let _ = exec(mut conn, UPDATE_SCORE_SQL, [pg.Param.text(score_text), pg.Param.text(id)], 9u64)?
+        let old_param = match old_score {
+            .Some(v) => pg.Param.text(std.text.show(v)),
+            .None => pg.Param.null()
+        }
+        let _ = exec(mut conn, INSERT_CHANGE_SQL, [pg.Param.text(id), old_param, pg.Param.text(score_text)], 12u64)?
+        out.push(RefreshRow { id: id.clone(), old_score, new_score })
+    }
+    out
+}
+
+pub fn dump_all(
+    mut conn: pg.Conn,
+    rounds: u64,
+) -> Vec<DumpRow> needs { std.sys.Host } fails { AppError } {
+    let ids_qr = query(mut conn, ALL_IDS_SQL, [], 13u64)?
+    let ids: Vec<str> = []
+    for i in 0..ids_qr.rows.len() {
+        ids.push(cell_text(ids_qr.rows[i], 0))
+    }
+    let rows: Vec<DumpRow> = []
+    let round = 0u64
+    while round < rounds {
+        rows.clear()
+        for id in ids {
+            match compute_criticality(mut conn, id)? {
+                .Some(criticality) => rows.push(DumpRow { id: id.clone(), criticality }),
+                .None => {}
+            }
+        }
+        round += 1u64
+    }
+    rows
+}
+
+// --- CLI -------------------------------------------------------------------
+
+priv fn write_out(s: str) needs { std.sys.Stdio } fails { AppError } {
+    try {
+        std.sys.Stdio.write_out(s)?
+    } catch {
+        _ => fail AppError { message: "failed to write stdout" }
+    }
+}
+
+priv fn requires_arg(args: Vec<str>, i: u64, flag: str) -> str fails { AppError } {
+    if i >= args.len() {
+        fail AppError { message: "missing value for $flag" }
+    }
+    args[i].clone()
+}
+
+priv fn parse_u64_arg(raw: str, flag: str) -> u64 fails { AppError } {
+    try {
+        std.num.parse_u64(raw)?
+    } catch {
+        _ => fail AppError { message: "invalid value for $flag: $raw" }
+    }
+}
+
+priv fn parse_i64_arg(raw: str, flag: str) -> i64 fails { AppError } {
+    try {
+        std.num.parse_i64(raw)?
+    } catch {
+        _ => fail AppError { message: "invalid value for $flag: $raw" }
+    }
+}
+
+priv fn usage() -> str {
+    "usage: blood-criticality <compute ID | impact ID | refresh [--cap N] ID... | dump [--rounds N] | freshness [--type T] [--ticker T] [--status S] [--score N]>"
+}
+
+priv fn print_json_line(s: str) needs { std.sys.Stdio } fails { AppError } {
+    let line = s.clone()
+    line.push("\n")
+    write_out(line)?
+}
+
+priv fn run() -> () needs { std.sys.Host } fails { AppError } {
+    let args = std.os.args()
+    if args.len() == 0 {
+        fail AppError { message: usage() }
+    }
+    let cmd = args[0].clone()
+    if cmd == "help" || cmd == "-h" || cmd == "--help" {
+        print_json_line(usage())?
+        return
+    }
+    if cmd == "freshness" {
+        let type_name: Option<str> = .None
+        let ticker: Option<str> = .None
+        let status: Option<str> = .None
+        let score: Option<i64> = .None
+        let i = 1u64
+        while i < args.len() {
+            let flag = args[i].clone()
+            if flag == "--type" {
+                type_name = .Some(requires_arg(args, i + 1u64, flag)?)
+                i += 2u64
+            } else if flag == "--ticker" {
+                ticker = .Some(requires_arg(args, i + 1u64, flag)?)
+                i += 2u64
+            } else if flag == "--status" {
+                status = .Some(requires_arg(args, i + 1u64, flag)?)
+                i += 2u64
+            } else if flag == "--score" {
+                let raw = requires_arg(args, i + 1u64, flag)?
+                score = .Some(parse_i64_arg(raw, flag)?)
+                i += 2u64
+            } else {
+                fail AppError { message: "unknown freshness flag: $flag" }
+            }
+        }
+        let tier = research_tier(score, type_name, ticker, status)
+        print_json_line(std.json.encode(tier))?
+        return
+    }
+    if cmd == "compute" || cmd == "impact" {
+        if args.len() != 2u64 {
+            fail AppError { message: usage() }
+        }
+        let entity_id = args[1].clone()
+        let conn = connect_db()?
+        defer pg.Conn.close(move conn)
+        if cmd == "compute" {
+            match compute_criticality(mut conn, entity_id)? {
+                .Some(b) => print_json_line(std.json.encode(b))?,
+                .None => print_json_line("null")?
+            }
+        } else {
+            match impact_simulation(mut conn, entity_id)? {
+                .Some(r) => print_json_line(std.json.encode(r))?,
+                .None => print_json_line("null")?
+            }
+        }
+        return
+    }
+    if cmd == "refresh" {
+        let cap = 25u64
+        let ids: Vec<str> = []
+        let i = 1u64
+        while i < args.len() {
+            let arg = args[i].clone()
+            if arg == "--cap" {
+                let raw = requires_arg(args, i + 1u64, arg)?
+                cap = parse_u64_arg(raw, arg)?
+                i += 2u64
+            } else {
+                ids.push(arg)
+                i += 1u64
+            }
+        }
+        let conn = connect_db()?
+        defer pg.Conn.close(move conn)
+        let rows = refresh_criticality(mut conn, ids, cap)?
+        print_json_line(std.json.encode(rows))?
+        return
+    }
+    if cmd == "dump" {
+        let rounds = 1u64
+        let i = 1u64
+        while i < args.len() {
+            let flag = args[i].clone()
+            if flag == "--rounds" {
+                let raw = requires_arg(args, i + 1u64, flag)?
+                rounds = parse_u64_arg(raw, flag)?
+                i += 2u64
+            } else {
+                fail AppError { message: "unknown dump flag: $flag" }
+            }
+        }
+        let conn = connect_db()?
+        defer pg.Conn.close(move conn)
+        let rows = dump_all(mut conn, rounds)?
+        for row in rows {
+            print_json_line(std.json.encode(row))?
+        }
+        return
+    }
+    fail AppError { message: "unknown command: $cmd" }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    try {
+        run()?
+        0u8
+    } catch {
+        e => {
+            let message = std.text.show(e)
+            std.sys.Stdio.eprintln("blood-criticality: $message")
+            1u8
+        }
+    }
+}
