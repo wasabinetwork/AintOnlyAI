@@ -1,0 +1,2 @@
+// app/ is ours; .artery/ is written by the artery CLI (framework copies + Worker entry).
+Workspace { members: ["app", ".artery/artery", ".artery/artery_host", ".artery/worker"] }

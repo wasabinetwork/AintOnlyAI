@@ -1,0 +1,645 @@
+/// AintOnlyAI edge Worker (Artery pilot): read-only public pages and JSON views,
+/// server-rendered in Blood on Cloudflare Workers and backed by the existing public API.
+namespace aintonly_edge
+
+// --- JSON models (subset of apps/api/src/lib/serialize.ts) ------------------
+
+@derive(std.Json)
+pub struct Entity {
+    pub id: str = ""
+    @std.Json(rename: "type")
+    pub kind: str = ""
+    pub name: str = ""
+    pub slug: str = ""
+    pub description: str = ""
+    pub website: str = ""
+    pub country: str = ""
+    pub status: str = ""
+    pub categories: Vec<str> = []
+    pub subcategories: Vec<str> = []
+    pub tags: Vec<str> = []
+    pub ticker: Option<str> = .None
+    pub criticality_score: Option<i64> = .None
+    pub ai_adjacency_score: Option<i64> = .None
+    pub founded: Option<i64> = .None
+    pub confidence: Option<f64> = .None
+}
+
+@derive(std.Json)
+pub struct EntityList {
+    pub count: u64 = 0
+    pub results: Vec<Entity> = []
+}
+
+@derive(std.Json)
+pub struct Relationship {
+    pub id: str = ""
+    pub subject_id: Option<str> = .None
+    pub predicate: str = ""
+    pub object_id: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct RelationshipList {
+    pub count: u64 = 0
+    pub results: Vec<Relationship> = []
+}
+
+// --- Templates --------------------------------------------------------------
+
+@derive(artery.Template)
+@artery.html("""
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<meta name="description" content="{description}">
+<style>
+:root { --bg: #fbfaf7; --fg: #1d1b18; --muted: #6b655d; --line: #e7e1d8; --card: #ffffff; --accent: #2563eb; --chip: #f1ede5; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #121211; --fg: #ece8e1; --muted: #aaa297; --line: #2e2a25; --card: #1a1917; --accent: #7aa7ff; --chip: #25221e; }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+a { color: var(--accent); }
+.wrap { max-width: 60rem; margin: 0 auto; padding: 0 1.1rem; }
+.site-header { border-bottom: 1px solid var(--line); }
+.site-header .wrap { display: flex; align-items: center; gap: 1rem; padding-top: .8rem; padding-bottom: .8rem; }
+.brand { font-weight: 750; color: var(--fg); text-decoration: none; letter-spacing: -.01em; }
+.brand .dot { color: var(--accent); }
+.brand small { color: var(--muted); font-weight: 500; margin-left: .25rem; }
+nav { margin-left: auto; display: flex; gap: 1rem; }
+nav a { color: var(--muted); text-decoration: none; }
+nav a:hover { color: var(--fg); }
+main { padding: 1.6rem 0 2.8rem; min-height: 60vh; }
+h1 { font-size: clamp(1.9rem, 4vw, 2.6rem); line-height: 1.15; margin: .3rem 0 .7rem; letter-spacing: -.02em; }
+h2 { font-size: 1.25rem; margin: 1.8rem 0 .6rem; }
+.eyebrow { text-transform: uppercase; letter-spacing: .08em; font-size: .78rem; font-weight: 650; color: var(--muted); }
+.lede { color: var(--muted); font-size: 1.1rem; margin-top: 0; }
+.muted { color: var(--muted); }
+.button { display: inline-block; background: var(--accent); color: #fff; padding: .5rem .85rem; border-radius: 7px; text-decoration: none; font-weight: 600; }
+.cards { display: grid; gap: .9rem; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); margin-top: 1rem; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: .95rem 1rem; }
+.card h2 { font-size: 1.08rem; margin: 0 0 .25rem; }
+.card h2 a { color: var(--fg); text-decoration: none; }
+.card h2 a:hover { color: var(--accent); }
+.meta { font-size: .82rem; color: var(--muted); margin: 0 0 .5rem; text-transform: capitalize; }
+.desc { margin: 0; color: var(--fg); font-size: .95rem; }
+.tags { margin: .55rem 0 0; font-size: .8rem; color: var(--muted); }
+.search { display: flex; gap: .5rem; margin: .8rem 0 1rem; }
+.search input { flex: 1; padding: .5rem .65rem; border: 1px solid var(--line); border-radius: 7px; font: inherit; background: var(--card); color: var(--fg); }
+.search button { padding: .5rem .85rem; border: 0; border-radius: 7px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; }
+.crumb { color: var(--muted); font-size: .88rem; margin: 0 0 .2rem; text-transform: capitalize; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: .3rem .9rem; margin: 1rem 0; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: .35rem; list-style: none; padding: 0; margin: .4rem 0; }
+.chips li { background: var(--chip); border-radius: 999px; padding: .12rem .55rem; font-size: .85rem; }
+.rels { list-style: none; padding: 0; margin: .5rem 0; }
+.rels li { padding: .35rem 0; border-bottom: 1px solid var(--line); }
+.dir { color: var(--muted); font-size: .85rem; }
+.pred { font-weight: 600; font-size: .9rem; }
+.links { margin-top: 1.6rem; }
+.error { padding: 1.2rem 0; }
+footer { border-top: 1px solid var(--line); color: var(--muted); font-size: .85rem; }
+footer .wrap { padding-top: .9rem; padding-bottom: 1.8rem; }
+</style>
+</head>
+<body>
+<header class="site-header"><div class="wrap">
+<a class="brand" href="/">AintOnlyAI<span class="dot">.</span><small>edge</small></a>
+<nav><a href="/">Home</a><a href="/directory">Directory</a></nav>
+</div></header>
+<main class="wrap">{content}</main>
+<footer><div class="wrap">Read-only edge pilot rendered in Blood with Artery on Cloudflare Workers. Data from <a href="https://aintonlyai.world">aintonlyai.world</a>.</div></footer>
+</body>
+</html>
+""")
+pub struct Layout {
+    pub title: str
+    pub description: str
+    pub content: artery.SafeHtml
+}
+
+@derive(artery.Template)
+@artery.html("""
+<article class="card">
+  <h2><a href="{href}">{name}</a></h2>
+  <p class="meta">{type_label}{#if has_score} · criticality {score_text}/100{/if}</p>
+  <p class="desc">{description}</p>
+  {#if has_categories}<p class="tags">{categories_text}</p>{/if}
+</article>
+""")
+pub struct EntityCard {
+    pub name: str
+    pub type_label: str
+    pub href: str
+    pub description: str
+    pub has_score: bool
+    pub score_text: str
+    pub has_categories: bool
+    pub categories_text: str
+}
+
+@derive(artery.Template)
+@artery.html("""
+<section class="hero">
+  <p class="eyebrow">AI Era Directory · edge preview</p>
+  <h1>The infrastructure of the AI era, mapped as a graph.</h1>
+  <p class="lede">A read-only Cloudflare Worker preview rendered in Blood with Artery, reading the AintOnlyAI public API.</p>
+  <p><a class="button" href="/directory">Browse the directory</a></p>
+</section>
+<section>
+  <h2>Most connected entries</h2>
+  {#if has_entities}<div class="cards">{#each entities as e}{e}{/each}</div>{:else}<p class="muted">{empty_message}</p>{/if}
+</section>
+""")
+pub struct HomePage {
+    pub has_entities: bool
+    pub entities: Vec<EntityCard>
+    pub empty_message: str
+}
+
+@derive(artery.Template)
+@artery.html("""
+<section>
+  <p class="eyebrow">Public directory</p>
+  <h1>{heading}</h1>
+  <form class="search" method="get" action="/directory">
+    <input type="search" name="q" value="{query}" placeholder="Search companies, labs, chips, models...">
+    <button type="submit">Search</button>
+  </form>
+  <p class="muted">{count_label}</p>
+  {#if has_entities}<div class="cards">{#each entities as e}{e}{/each}</div>{:else}<p class="muted">{empty_message}</p>{/if}
+</section>
+""")
+pub struct DirectoryPage {
+    pub heading: str
+    pub query: str
+    pub count_label: str
+    pub has_entities: bool
+    pub entities: Vec<EntityCard>
+    pub empty_message: str
+}
+
+@derive(artery.Template)
+@artery.html("""
+<li><span class="dir">{direction}</span> <span class="pred">{predicate}</span> <a href="{other_href}">{other_id}</a></li>
+""")
+pub struct RelationshipRow {
+    pub direction: str
+    pub predicate: str
+    pub other_href: str
+    pub other_id: str
+}
+
+@derive(artery.Template)
+@artery.html("""
+<article class="entity">
+  <p class="crumb"><a href="/directory">Directory</a> / {type_label}</p>
+  <h1>{name}</h1>
+  <p class="lede">{description}</p>
+  <dl class="facts">
+    {#if has_ticker}<dt>Ticker</dt><dd>{ticker}</dd>{/if}
+    {#if has_country}<dt>Country</dt><dd>{country}</dd>{/if}
+    {#if has_founded}<dt>Founded</dt><dd>{founded_text}</dd>{/if}
+    {#if has_score}<dt>Criticality</dt><dd>{score_text}/100</dd>{/if}
+    {#if has_adjacency}<dt>AI adjacency</dt><dd>{adjacency_text}</dd>{/if}
+    {#if has_website}<dt>Website</dt><dd><a href="{website}" rel="nofollow noopener">{website_label}</a></dd>{/if}
+  </dl>
+  {#if has_categories}<div class="section"><h2>Categories</h2><ul class="chips">{#each categories as c}<li>{c}</li>{/each}</ul></div>{/if}
+  <div class="section">
+    <h2>Relationships</h2>
+    {#if has_rels}<ul class="rels">{#each rels as r}{r}{/each}</ul>{:else}<p class="muted">No recorded relationships.</p>{/if}
+  </div>
+  <p class="links"><a href="{json_href}">JSON view</a> · <a href="{api_href}">Upstream API</a></p>
+</article>
+""")
+pub struct EntityPage {
+    pub name: str
+    pub type_label: str
+    pub description: str
+    pub has_ticker: bool
+    pub ticker: str
+    pub has_country: bool
+    pub country: str
+    pub has_founded: bool
+    pub founded_text: str
+    pub has_score: bool
+    pub score_text: str
+    pub has_adjacency: bool
+    pub adjacency_text: str
+    pub has_website: bool
+    pub website: str
+    pub website_label: str
+    pub has_categories: bool
+    pub categories: Vec<str>
+    pub has_rels: bool
+    pub rels: Vec<RelationshipRow>
+    pub json_href: str
+    pub api_href: str
+}
+
+@derive(artery.Template)
+@artery.html("""
+<section class="error">
+  <p class="eyebrow">{status_text}</p>
+  <h1>{heading}</h1>
+  <p class="lede">{message}</p>
+  <p><a href="/">Go home</a> · <a href="/directory">Directory</a></p>
+</section>
+""")
+pub struct ErrorPage {
+    pub status_text: str
+    pub heading: str
+    pub message: str
+}
+
+// --- Routes -----------------------------------------------------------------
+
+@derive(artery.Routes)
+pub service aintonly_edge.App {
+    @artery.get("/")
+    fn home() -> artery.Response
+
+    @artery.get("/health")
+    fn health() -> artery.Response
+
+    @artery.get("/directory")
+    fn directory(
+        @artery.from(query, name: "type") type_filter: Option<str>,
+        @artery.from(query) q: Option<str>,
+        @artery.from(query) limit: Option<u64>
+    ) -> artery.Response
+
+    @artery.get("/json/{slug}")
+    fn entity_json(slug: str) -> artery.Response
+
+    @artery.get("/id/{slug}")
+    fn resolve_id(slug: str) -> artery.Response
+
+    @artery.get("/{kind}/{slug}")
+    fn entity_page(kind: str, slug: str) -> artery.Response
+
+    @artery.get("/{*path}")
+    fn missing(path: str) -> artery.Response
+}
+
+// --- Implementation ---------------------------------------------------------
+
+pub layer aintonly_edge.App.Live: aintonly_edge.App needs { artery.Fetch, artery.Vars } {
+    fn home() -> artery.Response {
+        let url = "${api_base()}/api/v1/entities?limit=12&sort=connections&hide_stubs=1"
+        let res = match api_get(url) {
+            .Some(r) => r,
+            .None => return bad_gateway("The public API is unreachable.")
+        }
+        if res.status != 200 {
+            return bad_gateway("The public API answered ${res.status}.")
+        }
+        let list = match parse_json<EntityList>(res.text_body()) {
+            .Some(v) => v,
+            .None => return bad_gateway("The public API returned invalid JSON.")
+        }
+        let cards: Vec<EntityCard> = []
+        for e in move list.results { cards.push(card_from(move e)) }
+        let has_entities = cards.len() > 0
+        page_response(
+            200,
+            "AintOnlyAI — AI Era Directory (edge)",
+            "Read-only edge preview of the AintOnlyAI directory, rendered in Blood with Artery.",
+            artery.render(HomePage { has_entities, entities: cards, empty_message: "No public entries were returned by the API." }),
+        )
+    }
+
+    fn health() -> artery.Response {
+        artery.Response.json(200, "{\"ok\":true,\"service\":\"aintonly-edge\",\"runtime\":\"blood-artery\"}")
+    }
+
+    fn directory(type_filter: Option<str>, q: Option<str>, limit: Option<u64>) -> artery.Response {
+        let raw_limit = limit ?? 24u64
+        let n = std.num.clamp(raw_limit, 1u64, 50u64)
+        let url = "${api_base()}/api/v1/entities?limit=${n}&sort=connections&hide_stubs=1"
+        let type_text = type_filter ?? ""
+        if type_text.len() > 0 {
+            url.push("&type=${artery.url_encode(type_text)}")
+        }
+        let q_text = q ?? ""
+        if q_text.len() > 0 {
+            url.push("&q=${artery.url_encode(q_text)}")
+        }
+        let res = match api_get(url) {
+            .Some(r) => r,
+            .None => return bad_gateway("The public API is unreachable.")
+        }
+        if res.status != 200 {
+            return bad_gateway("The public API answered ${res.status}.")
+        }
+        let list = match parse_json<EntityList>(res.text_body()) {
+            .Some(v) => v,
+            .None => return bad_gateway("The public API returned invalid JSON.")
+        }
+        let cards: Vec<EntityCard> = []
+        for e in move list.results { cards.push(card_from(move e)) }
+        let has_entities = cards.len() > 0
+        let heading = if type_text.len() > 0 { "Directory · ${type_text}" } else { "AI Era Directory" }
+        let count_label = if cards.len() == 1 { "1 public entry" } else { "${cards.len()} public entries" }
+        page_response(
+            200,
+            "Directory · AintOnlyAI edge",
+            "Browse the AintOnlyAI public directory from the edge Worker.",
+            artery.render(DirectoryPage {
+                heading,
+                query: q_text.clone(),
+                count_label,
+                has_entities,
+                entities: cards,
+                empty_message: "No entries matched. Try a different search."
+            }),
+        )
+    }
+
+    fn entity_json(slug: str) -> artery.Response {
+        let clean = std.text.lower(slug.trim())
+        let url = "${api_base()}/api/v1/entities/${artery.url_encode(clean)}"
+        let res = match api_get(url) {
+            .Some(r) => r,
+            .None => return json_error(502, "upstream unreachable")
+        }
+        if res.status == 200 {
+            let out = artery.Response.json(200, res.text_body())
+            out.headers.set("cache-control", "public, max-age=60")
+            out.headers.set("access-control-allow-origin", "*")
+            return out
+        }
+        if res.status == 404 {
+            return json_error(404, "not found")
+        }
+        json_error(502, "upstream error")
+    }
+
+    fn resolve_id(slug: str) -> artery.Response {
+        let clean = std.text.lower(slug.trim())
+        let url = "${api_base()}/api/v1/entities/${artery.url_encode(clean)}"
+        let res = match api_get(url) {
+            .Some(r) => r,
+            .None => return bad_gateway("The public API is unreachable.")
+        }
+        if res.status == 404 {
+            return not_found_page("No entity matches ${clean}.")
+        }
+        if res.status != 200 {
+            return bad_gateway("The public API answered ${res.status}.")
+        }
+        let entity = match parse_json<Entity>(res.text_body()) {
+            .Some(v) => v,
+            .None => return bad_gateway("The public API returned invalid JSON.")
+        }
+        let target = if entity.slug.len() > 0 { entity.slug.clone() } else { entity.id.clone() }
+        permanent_redirect("/${artery.url_encode(entity.kind)}/${artery.url_encode(target)}")
+    }
+
+    fn missing(path: str) -> artery.Response {
+        not_found_page("There is no page at /${path}.")
+    }
+
+    fn entity_page(kind: str, slug: str) -> artery.Response {
+        let clean = std.text.lower(slug.trim())
+        let url = "${api_base()}/api/v1/entities/${artery.url_encode(clean)}"
+        let res = match api_get(url) {
+            .Some(r) => r,
+            .None => return bad_gateway("The public API is unreachable.")
+        }
+        if res.status == 404 {
+            return not_found_page("No entity matches ${clean}.")
+        }
+        if res.status != 200 {
+            return bad_gateway("The public API answered ${res.status}.")
+        }
+        let entity = match parse_json<Entity>(res.text_body()) {
+            .Some(v) => v,
+            .None => return bad_gateway("The public API returned invalid JSON.")
+        }
+        let canonical_slug = if entity.slug.len() > 0 { entity.slug.clone() } else { entity.id.clone() }
+        if kind != entity.kind {
+            return permanent_redirect("/${artery.url_encode(entity.kind)}/${artery.url_encode(canonical_slug)}")
+        }
+        let rel_url = "${api_base()}/api/v1/entities/${artery.url_encode(entity.id)}/relationships"
+        let rel_res = match api_get(rel_url) {
+            .Some(r) => r,
+            .None => return bad_gateway("The public API is unreachable.")
+        }
+        let rels: Vec<RelationshipRow> = []
+        if rel_res.status == 200 {
+            match parse_json<RelationshipList>(rel_res.text_body()) {
+                .Some(list) => {
+                    for rel in list.results {
+                        let outgoing = match rel.subject_id {
+                            .Some(v) => v == entity.id,
+                            .None => false
+                        }
+                        let incoming = match rel.object_id {
+                            .Some(v) => v == entity.id,
+                            .None => false
+                        }
+                        if outgoing {
+                            match rel.object_id {
+                                .Some(other) => rels.push(RelationshipRow {
+                                    direction: "depends on",
+                                    predicate: rel.predicate.clone(),
+                                    other_href: "/id/${artery.url_encode(other)}",
+                                    other_id: other.clone()
+                                }),
+                                .None => {}
+                            }
+                        } else if incoming {
+                            match rel.subject_id {
+                                .Some(other) => rels.push(RelationshipRow {
+                                    direction: "referenced by",
+                                    predicate: rel.predicate.clone(),
+                                    other_href: "/id/${artery.url_encode(other)}",
+                                    other_id: other.clone()
+                                }),
+                                .None => {}
+                            }
+                        }
+                    }
+                }
+                .None => return bad_gateway("The public API returned invalid JSON.")
+            }
+        } else if rel_res.status != 404 {
+            return bad_gateway("The public API answered ${rel_res.status}.")
+        }
+        let website = website_url(entity.website.trim())
+        let website_label = if website.starts_with("https://") { website[8..website.len].clone() } else if website.starts_with("http://") { website[7..website.len].clone() } else { website.clone() }
+        let ticker_text = match entity.ticker {
+            .Some(v) => v.clone(),
+            .None => ""
+        }
+        let founded_text = match entity.founded {
+            .Some(v) => std.text.show(v),
+            .None => ""
+        }
+        let score_text = match entity.criticality_score {
+            .Some(v) => std.text.show(v),
+            .None => ""
+        }
+        let adjacency_text = match entity.ai_adjacency_score {
+            .Some(v) => std.text.show(v),
+            .None => ""
+        }
+        let has_description = entity.description.trim().len() > 0
+        let description = if has_description { entity.description.clone() } else { "No description yet." }
+        let json_href = "/json/${artery.url_encode(canonical_slug)}"
+        let api_href = "${api_base()}/api/v1/entities/${artery.url_encode(entity.id)}"
+        let cards_desc = excerpt(entity.description, 180)
+        page_response(
+            200,
+            "${entity.name} — AintOnlyAI edge",
+            cards_desc,
+            artery.render(EntityPage {
+                name: entity.name.clone(),
+                type_label: label_of_type(entity.kind),
+                description,
+                has_ticker: ticker_text.len() > 0,
+                ticker: ticker_text,
+                has_country: entity.country.trim().len() > 0,
+                country: entity.country.trim().clone(),
+                has_founded: entity.founded is .Some(_),
+                founded_text,
+                has_score: entity.criticality_score is .Some(_),
+                score_text,
+                has_adjacency: entity.ai_adjacency_score is .Some(_),
+                adjacency_text,
+                has_website: website.len() > 0,
+                website,
+                website_label,
+                has_categories: entity.categories.len() > 0,
+                categories: entity.categories.clone(),
+                has_rels: rels.len() > 0,
+                rels,
+                json_href,
+                api_href
+            }),
+        )
+    }
+}
+
+// --- Helpers ----------------------------------------------------------------
+
+priv fn api_base() -> str needs { artery.Vars } {
+    let raw: str = artery.Vars.get("API_BASE") ?? "https://api.aintonlyai.world"
+    let trimmed = raw.trim()
+    let base = trimmed.clone()
+    if base.ends_with("/") {
+        base = base[0..base.len() - 1].clone()
+    }
+    base
+}
+
+priv fn api_get(url: str) -> Option<artery.Response> needs { artery.Fetch } {
+    try {
+        .Some(artery.fetch_url(url)?)
+    } catch {
+        artery.BindingError { .. } => .None
+    }
+}
+
+priv fn parse_json<T: std.Json>(text: str) -> Option<T> {
+    try {
+        .Some(std.json.decode<T>(text)?)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+}
+
+priv fn label_of_type(kind: str) -> str {
+    kind.replace("_", " ")
+}
+
+priv fn excerpt(text: str, max: u64) -> str {
+    let s = text.trim()
+    if s.len() == 0 { return "No description yet." }
+    if s.len() <= max { return s.clone() }
+    let cut = s.floor_char_boundary(max)
+    let out = s[0..cut].clone()
+    out.push("…")
+    out
+}
+
+priv fn website_url(raw: str) -> str {
+    if raw.len() == 0 { return "" }
+    if raw.starts_with("http://") || raw.starts_with("https://") { return raw.clone() }
+    "https://${raw}"
+}
+
+priv fn card_from(move e: Entity) -> EntityCard {
+    let slug = if e.slug.len() > 0 { e.slug.clone() } else { e.id.clone() }
+    let has_score = e.criticality_score is .Some(_)
+    let score_text = match e.criticality_score {
+        .Some(v) => std.text.show(v),
+        .None => ""
+    }
+    let categories_text = std.text.join(e.categories, " · ")
+    EntityCard {
+        name: e.name.clone(),
+        type_label: label_of_type(e.kind),
+        href: "/${artery.url_encode(e.kind)}/${artery.url_encode(slug)}",
+        description: excerpt(e.description, 180),
+        has_score,
+        score_text,
+        has_categories: e.categories.len() > 0,
+        categories_text
+    }
+}
+
+priv fn page_response(status: u16, title: str, description: str, move content: artery.SafeHtml) -> artery.Response {
+    let layout = Layout {
+        title: title.clone(),
+        description: description.clone(),
+        content
+    }
+    let res = artery.Response.html(status, artery.render(layout))
+    if status == 200 {
+        res.headers.set("cache-control", "public, max-age=60")
+    } else {
+        res.headers.set("cache-control", "no-store")
+    }
+    res
+}
+
+priv fn error_page(status: u16, heading: str, message: str) -> artery.Response {
+    let status_text: str = std.text.show(status)
+    page_response(
+        status,
+        "${heading} · AintOnlyAI edge",
+        heading.clone(),
+        artery.render(ErrorPage { status_text, heading: heading.clone(), message: message.clone() }),
+    )
+}
+
+priv fn not_found_page(message: str) -> artery.Response {
+    error_page(404, "Not found", message)
+}
+
+priv fn bad_gateway(message: str) -> artery.Response {
+    error_page(502, "Bad gateway", message)
+}
+
+priv fn json_error(status: u16, message: str) -> artery.Response {
+    let escaped = message.replace("\\", "\\\\").replace("\"", "\\\"")
+    let body = "{\"error\":\"${escaped}\"}"
+    let res = artery.Response.json(status, body)
+    res.headers.set("cache-control", "no-store")
+    res
+}
+
+priv fn permanent_redirect(location: str) -> artery.Response {
+    let res = artery.Response.text(301, "Moved Permanently\n")
+    res.headers.set("location", location)
+    res.headers.set("cache-control", "no-store")
+    res
+}

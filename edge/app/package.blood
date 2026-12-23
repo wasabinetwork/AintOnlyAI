@@ -1,0 +1,6 @@
+/// AintOnlyAI edge Worker: public read-only pages and JSON in Blood with Artery.
+/// Run tests and builds through the artery CLI (see ../README.md).
+Package {
+    name: "aintonly_edge"
+    deps: [Dep { name: "artery" }]
+}
